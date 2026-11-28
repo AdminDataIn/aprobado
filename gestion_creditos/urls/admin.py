@@ -28,6 +28,7 @@ urlpatterns = [
          reporte_sme.descargar_cartera_sme, name='cartera_sme_descarga'),
     path('pagos-breb/', views.admin_pagos_breb_view, name='pagos_breb'),
     path('pagos-breb/<int:pago_id>/decidir/', views.admin_decidir_pago_breb_view, name='pago_breb_decidir'),
+    path('pagos-breb/<int:pago_id>/resolver-conflicto/', views.admin_resolver_conflicto_breb_view, name='pago_breb_resolver_conflicto'),
     path(
         'pagos-breb/<int:pago_id>/comprobante/',
         views.admin_comprobante_pago_breb_view,

@@ -392,6 +392,7 @@ def aprobar_pago_breb(*, pago_breb, usuario, valores_aprobados=None, valor_aprob
         raise ValidationError('La cabecera, la distribucion reportada o el importe bancario no concilian.')
     _verificar_soporte_breb(pago)
     _exigir_transferencia_breb_sin_resolver(pago, referencia_banco)
+    pago.referencia_conciliada = referencia_banco
 
     ahora = timezone.now()
     total_aprobado = Decimal('0.00')
@@ -455,6 +456,7 @@ def aprobar_pago_breb(*, pago_breb, usuario, valores_aprobados=None, valor_aprob
             usuario=usuario,
             empresa=pago.empresa,
             fecha_aplicacion=ahora,
+            reporte_breb=pago,
             notas=(
                 f'Pago BRE-B agrupado verificado. Reporte #{pago.pk}, detalle #{detalle.pk}. '
                 f'Valor reportado: ${detalle.valor_reportado:,.2f}.'

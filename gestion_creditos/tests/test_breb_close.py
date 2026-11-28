@@ -2,6 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from tempfile import TemporaryDirectory
 from threading import Barrier
+from unittest.mock import patch
 
 from django.contrib import admin
 from django.contrib.auth.models import Permission
@@ -38,12 +39,14 @@ class CierreBREBTest(PagoBREBBaseMixin, TransactionTestCase):
         self.revisor.user_permissions.add(self.permiso)
 
     def movimiento(self, *, credito=None, ref='TRANSFERENCIA-001', monto='110000', **kwargs):
-        movimiento, creado = registrar_pago_credito(
-            credito=credito or self.credito, monto=monto, referencia_pago=ref,
-            metodo_pago=HistorialPago.MetodoPago.TRANSFERENCIA_DIRECTA, usuario=self.revisor,
-            empresa=self.empresa, origen_registro=kwargs.pop('origen', HistorialPago.OrigenRegistro.REGISTRO_MANUAL_ADMIN),
-            **kwargs,
-        )
+        # These payments represent existing movements from before GUARD-01.
+        with patch('gestion_creditos.services.breb_guard.validar_guarda', return_value=[]):
+            movimiento, creado = registrar_pago_credito(
+                credito=credito or self.credito, monto=monto, referencia_pago=ref,
+                metodo_pago=HistorialPago.MetodoPago.TRANSFERENCIA_DIRECTA, usuario=self.revisor,
+                empresa=self.empresa, origen_registro=kwargs.pop('origen', HistorialPago.OrigenRegistro.REGISTRO_MANUAL_ADMIN),
+                **kwargs,
+            )
         self.assertTrue(creado)
         return movimiento
 

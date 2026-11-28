@@ -1999,6 +1999,7 @@ class PagoBREB(models.Model):
         permissions = [
             ('review_pagobreb', 'Puede verificar y decidir pagos BRE-B'),
             ('close_pagobreb', 'Puede cerrar reportes BRE-B sin aplicación'),
+            ('resolve_pagobreb_conflict', 'Puede resolver conflictos BRE-B entre canales'),
         ]
         indexes = [
             models.Index(fields=['estado', '-creado_en'], name='pago_breb_estado_fecha_idx'),
@@ -2390,6 +2391,37 @@ class DetalleContablePago(models.Model):
 class VinculoCierrePagoBREB(models.Model):
     detalle = models.OneToOneField(PagoBREBDetalle, on_delete=models.PROTECT, related_name='vinculo_cierre')
     asiento = models.OneToOneField(DetalleContablePago, on_delete=models.PROTECT, related_name='cierre_breb')
+
+
+class IdentidadAplicacionLibranza(models.Model):
+    pago = models.OneToOneField(HistorialPago, on_delete=models.PROTECT, related_name='identidad_breb_guard')
+    referencia = models.CharField(max_length=120, blank=True, db_index=True)
+    huella = models.CharField(max_length=64, blank=True, db_index=True)
+    grupo = models.CharField(max_length=80, blank=True)
+    cuotas = models.JSONField(default=list)
+
+
+class ResolucionConflictoBREB(models.Model):
+    reporte = models.ForeignKey(PagoBREB, on_delete=models.PROTECT, related_name='resoluciones_conflicto')
+    revisor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    clave = models.CharField(max_length=64)
+    alcance = models.JSONField()
+    motivo = models.CharField(max_length=1000)
+    evidencia = models.CharField(max_length=120)
+    referencia_cotejada_reporte = models.CharField(max_length=120)
+    creada_en = models.DateTimeField(auto_now_add=True)
+    aplicada_en = models.DateTimeField(null=True, blank=True)
+    pago = models.ForeignKey(HistorialPago, on_delete=models.PROTECT, null=True, blank=True, related_name='+')
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['reporte', 'clave'], name='breb_resolucion_por_operacion'),
+            models.CheckConstraint(
+                condition=(models.Q(pago__isnull=True, aplicada_en__isnull=True)
+                           | models.Q(pago__isnull=False, aplicada_en__isnull=False)),
+                name='breb_conflicto_consumo_completo',
+            ),
+        ]
 
 
 #? ----- MODELOS DE BILLETERA DIGITAL -----

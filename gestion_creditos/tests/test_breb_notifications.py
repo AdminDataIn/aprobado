@@ -211,13 +211,15 @@ class BrebNotificationsTest(AlertFixture, TransactionTestCase):
 
     def test_rechazo_neutral_no_modifica_cartera_ni_evidencia(self):
         pago = self._reportar()
-        registrar_pago_credito(
-            credito=self.credito, monto=self.cuota.valor_cuota,
-            referencia_pago='MANUAL-ANTES-REVISION',
-            metodo_pago=HistorialPago.MetodoPago.OFFLINE_MANUAL,
-            origen_registro=HistorialPago.OrigenRegistro.REGISTRO_MANUAL_PAGADOR,
-            usuario=self.pagador, empresa=self.empresa,
-        )
+        # Emulate a prior movement without implying this legacy sequence remains allowed.
+        with patch('gestion_creditos.services.breb_guard.validar_guarda', return_value=[]):
+            registrar_pago_credito(
+                credito=self.credito, monto=self.cuota.valor_cuota,
+                referencia_pago='MANUAL-ANTES-REVISION',
+                metodo_pago=HistorialPago.MetodoPago.OFFLINE_MANUAL,
+                origen_registro=HistorialPago.OrigenRegistro.REGISTRO_MANUAL_PAGADOR,
+                usuario=self.pagador, empresa=self.empresa,
+            )
         mail.outbox.clear()
         modelos = (HistorialPago, DetalleContablePago, CuotaAmortizacion, Credito, PagoBREBDetalle)
         antes = [list(model.objects.order_by('pk').values()) for model in modelos]

@@ -130,7 +130,13 @@ class ConciliacionBREBTest(PagoBREBBaseMixin, TransactionTestCase):
         self.reportes_distintos(mismo_soporte=True)
 
     def test_concurrencia_dos_transferencias_para_una_cuota(self):
-        self.reportes_distintos(misma_cuota=True)
+        primero = self._reportar()
+        segundo = self._reportar(referencia_reportada='SEGUNDA',
+            comprobante=self._pdf('p.pdf', b'%PDF-1.4\notro abono'))
+        for reporte in (primero, segundo):
+            with self.assertRaisesMessage(ValidationError, 'Conflicto con reporte BRE-B pendiente'):
+                self.aprobar(reporte)
+        self.assertFalse(HistorialPago.objects.exists())
 
     def test_aprobacion_concurrente_con_rechazo(self):
         a = self._reportar()

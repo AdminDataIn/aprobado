@@ -4,6 +4,7 @@ from collections import defaultdict
 from datetime import datetime, time, timedelta
 
 from django.contrib import messages
+from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
@@ -14,9 +15,10 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_POST
 
-from gestion_creditos.forms import CierrePagoBREBForm, RevisionPagoBREBForm
-from gestion_creditos.models import Empresa, PagoBREB
+from gestion_creditos.forms import CierrePagoBREBForm, ResolucionConflictoBREBForm, RevisionPagoBREBForm
+from gestion_creditos.models import Empresa, HistorialPago, PagoBREB
 from gestion_creditos.services.breb_close import aplicaciones_para_cierre, cerrar_pago_breb, usuario_puede_cerrar_pago_breb
+from gestion_creditos.services import breb_guard
 from gestion_creditos.services.breb_payments import (
     aprobar_pago_breb,
     obtener_configuracion_breb_activa,
@@ -111,6 +113,9 @@ def admin_pagos_breb_view(request):
             output_field=IntegerField(),
         )
     ).order_by('prioridad_revision', '-creado_en', '-pk')
+    puede_resolver = breb_guard.puede_resolver_conflicto(request.user)
+    if puede_resolver:
+        queryset = queryset.prefetch_related('resoluciones_conflicto__revisor')
     estado = (request.GET.get('estado') or '').strip()
     empresa_id = (request.GET.get('empresa') or '').strip()
     referencia = (request.GET.get('referencia') or '').strip()
@@ -173,6 +178,7 @@ def admin_pagos_breb_view(request):
         'fecha_desde_actual': fecha_desde,
         'fecha_hasta_actual': fecha_hasta,
         'reportado_por_actual': reportado_por,
+        'puede_resolver_breb': puede_resolver,
         'querystring_without_page': query_params.urlencode(),
     })
 
@@ -229,6 +235,47 @@ def admin_decidir_pago_breb_view(request, pago_id):
             )
             _notificar_breb_despues_commit('enviar_pago_breb_rechazado', pago)
             messages.success(request, 'El reporte BRE-B fue rechazado sin modificar la cartera.')
+    except ValidationError as exc:
+        for error in exc.messages:
+            messages.error(request, error)
+    return redirect('gestion:pagos_breb')
+
+
+@login_required
+@permission_required('gestion_creditos.resolve_pagobreb_conflict', raise_exception=True)
+@require_POST
+def admin_resolver_conflicto_breb_view(request, pago_id):
+    if not breb_guard.puede_resolver_conflicto(request.user):
+        raise PermissionDenied('Se requiere un revisor interno autorizado.')
+    reporte = get_object_or_404(PagoBREB, pk=pago_id)
+    form = ResolucionConflictoBREBForm(request.POST, request.FILES)
+    if not form.is_valid():
+        for errores in form.errors.values():
+            for error in errores:
+                messages.error(request, error)
+        return redirect('gestion:pagos_breb')
+    datos = form.cleaned_data
+    detalle = get_object_or_404(reporte.detalles.select_related('credito'), pk=datos.pop('credito'))
+    actor = get_object_or_404(get_user_model(), pk=datos.pop('ejecutor'), is_active=True, is_staff=True)
+    canal = datos.pop('canal')
+    reporte_pago_id = datos.pop('reporte_pago')
+    comprobante = datos.pop('comprobante')
+    destino = get_object_or_404(PagoBREB, pk=reporte_pago_id, empresa_id=reporte.empresa_id) if reporte_pago_id else None
+    if canal == 'BREB':
+        datos['metodo'] = HistorialPago.MetodoPago.BREB
+    elif not datos['metodo']:
+        messages.error(request, 'Selecciona el método exacto de la aplicación manual.')
+        return redirect('gestion:pagos_breb')
+    try:
+        resolucion, nueva = breb_guard.resolver_conflicto(
+            reporte=reporte, credito=detalle.credito, revisor=request.user, ejecutor=actor,
+            origen=breb_guard.ADMIN if canal == 'ADMIN' else breb_guard.BREB,
+            reporte_pago=destino, huella=breb_guard.obtener_huella_pago(comprobante), **datos,
+        )
+        if nueva:
+            messages.success(request, f'Resolución #{resolucion.pk} registrada. No se aplicó dinero.')
+        else:
+            messages.info(request, f'Ya existe la resolución #{resolucion.pk}; no se modificó ni duplicó.')
     except ValidationError as exc:
         for error in exc.messages:
             messages.error(request, error)
