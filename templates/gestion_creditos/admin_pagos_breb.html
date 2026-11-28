@@ -133,7 +133,7 @@
             <div class="breb-review-head">
                 <div><div class="breb-report-kicker">Reporte #{{ pago.id }}</div><h2 class="breb-report-title">{{ pago.empresa.nombre|default:'Empresa no informada' }}</h2><div class="small text-muted">{{ pago.usuario.get_full_name|default:pago.usuario.username }} &middot; {{ pago.creado_en|date:'d/m/Y H:i' }}</div></div>
                 <div class="text-end">
-                    <span class="breb-state {% if pago.estado == 'APROBADO' %}approved{% elif pago.estado == 'RECHAZADO' %}rejected{% else %}pending{% endif %}"><i class="bi {% if pago.estado == 'APROBADO' %}bi-check-circle{% elif pago.estado == 'RECHAZADO' %}bi-x-circle{% else %}bi-clock{% endif %}"></i>{{ pago.get_estado_display }}</span>
+                    <span class="breb-state {% if pago.estado == 'APROBADO' %}approved{% elif pago.estado == 'RECHAZADO' %}rejected{% elif pago.estado != 'CERRADO_SIN_APLICACION' %}pending{% endif %}"><i class="bi {% if pago.estado == 'APROBADO' %}bi-check-circle{% elif pago.estado == 'RECHAZADO' %}bi-x-circle{% elif pago.estado == 'CERRADO_SIN_APLICACION' %}bi-journal-check{% else %}bi-clock{% endif %}"></i>{{ pago.get_estado_display }}</span>
                     <div class="breb-file-actions">
                         <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#brebPreviewModal" data-preview-url="{% url 'gestion:pago_breb_comprobante_preview' pago.id %}" data-preview-kind="{{ pago.comprobante_tipo_ui }}" data-preview-label="Reporte #{{ pago.id }} · {{ pago.referencia_reportada|default:'Sin referencia' }}"><i class="bi bi-eye me-1"></i>Ver comprobante</button>
                         <a href="{% url 'gestion:pago_breb_comprobante' pago.id %}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-download me-1"></i>Descargar</a>
@@ -168,6 +168,35 @@
                         <div class="col-lg-4 d-flex justify-content-lg-end gap-2"><button class="btn btn-sm btn-success" type="submit" name="accion" value="aprobar"><i class="bi bi-check2-circle me-1"></i>Aprobar y aplicar todo</button><button class="btn btn-sm btn-outline-danger" type="submit" name="accion" value="rechazar"><i class="bi bi-x-circle me-1"></i>Rechazar</button></div>
                     </div>
                 </form>
+                {% if pago.puede_cerrar_ui %}
+                <details class="breb-obligation-details mt-3">
+                    <summary><i class="bi bi-journal-check me-1"></i>Cerrar sin aplicación</summary>
+                    <form method="post" action="{% url 'gestion:pago_breb_decidir' pago.id %}" class="mt-2">
+                        {% csrf_token %}
+                        <input type="hidden" name="accion" value="cerrar_sin_aplicacion">
+                        <p class="small mb-2">El cierre solo vincula movimientos ya aplicados. No registra un nuevo pago.</p>
+                        <div class="row g-2">
+                            {% for detalle in pago.detalles.all %}
+                            <div class="col-12">
+                                <label for="asiento-{{ detalle.id }}" class="form-label small">{{ detalle.credito.numero_credito }} · Cuota {{ detalle.numero_cuota_snapshot }} · ${{ detalle.valor_reportado|floatformat:2|intcomma }}</label>
+                                <select id="asiento-{{ detalle.id }}" class="form-select form-select-sm" name="asiento_{{ detalle.id }}" required>
+                                    <option value="">Selecciona el asiento cotejado</option>
+                                    {% for asiento in detalle.candidatos_cierre %}
+                                    <option value="{{ asiento.pk }}">Asiento #{{ asiento.pk }} · Pago #{{ asiento.pago_id }} · {{ asiento.pago.get_origen_registro_display }} · {{ asiento.fecha_aplicacion|date:'d/m/Y H:i' }} · ${{ asiento.monto_total_aplicado|floatformat:2|intcomma }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            {% endfor %}
+                            <div class="col-md-4"><label for="cierre-ref-{{ pago.id }}" class="form-label small">Referencia bancaria cotejada</label><input id="cierre-ref-{{ pago.id }}" name="referencia" class="form-control form-control-sm" maxlength="120" autocomplete="off" required></div>
+                            <div class="col-md-4"><label for="cierre-importe-{{ pago.id }}" class="form-label small">Importe acreditado</label><input id="cierre-importe-{{ pago.id }}" name="importe" class="form-control form-control-sm" type="number" step="0.01" min="0.01" required></div>
+                            <div class="col-md-4"><label for="cierre-evidencia-{{ pago.id }}" class="form-label small">Folio de evidencia en custodia</label><input id="cierre-evidencia-{{ pago.id }}" name="evidencia" class="form-control form-control-sm" maxlength="120" autocomplete="off" required></div>
+                            <div class="col-12"><label for="cierre-motivo-{{ pago.id }}" class="form-label small">Motivo de cierre</label><textarea id="cierre-motivo-{{ pago.id }}" name="motivo" class="form-control form-control-sm" rows="2" maxlength="1000" required></textarea></div>
+                            <div class="col-12 form-check ms-2"><input id="cierre-confirmado-{{ pago.id }}" name="confirmado" class="form-check-input" type="checkbox" required><label for="cierre-confirmado-{{ pago.id }}" class="form-check-label small">Confirmo que cotejé el abono con el extracto y que todos los asientos corresponden a esa misma transferencia.</label></div>
+                            <div class="col-12"><button class="btn btn-sm btn-outline-primary" type="submit"><i class="bi bi-journal-check me-1"></i>Confirmar cierre sin aplicación</button></div>
+                        </div>
+                    </form>
+                </details>
+                {% endif %}
                 {% else %}
                 <details class="breb-obligation-details">
                     <summary><i class="bi bi-chevron-right me-1"></i>Ver {{ pago.detalles.all|length }} obligación{{ pago.detalles.all|length|pluralize:"es" }}</summary>
@@ -178,7 +207,21 @@
                         </table>
                     </div>
                 </details>
-                {% if pago.estado == 'RECHAZADO' and pago.motivo_rechazo %}<div class="breb-rejection-note"><i class="bi bi-info-circle mt-1"></i><div><strong>Motivo de rechazo</strong>{{ pago.motivo_rechazo }}</div></div>{% else %}<div class="small text-muted mt-2">Revisado por {{ pago.revisado_por|default:'-' }}.</div>{% endif %}
+                {% if pago.estado == 'CERRADO_SIN_APLICACION' %}
+                <div class="small mt-2">
+                    <strong>Conciliación sin nuevo recaudo</strong>
+                    <div>{{ pago.motivo_cierre }}</div>
+                    <div>Folio {{ pago.evidencia_cierre }} · Ref. {{ pago.referencia_conciliada }} · ${{ pago.importe_conciliado|floatformat:2|intcomma }}</div>
+                    <ul class="mb-1">
+                        {% for detalle in pago.detalles.all %}
+                        {% with asiento=detalle.vinculo_cierre.asiento %}
+                        <li>{{ detalle.credito.numero_credito }} · Cuota {{ detalle.numero_cuota_snapshot }} · Pago #{{ asiento.pago_id }} · Asiento #{{ asiento.pk }} · ${{ asiento.monto_total_aplicado|floatformat:2|intcomma }}</li>
+                        {% endwith %}
+                        {% endfor %}
+                    </ul>
+                    <div>Cerrado por {{ pago.revisado_por }} · {{ pago.revisado_en|date:'d/m/Y H:i' }}</div>
+                </div>
+                {% elif pago.estado == 'RECHAZADO' and pago.motivo_rechazo %}<div class="breb-rejection-note"><i class="bi bi-info-circle mt-1"></i><div><strong>Motivo de rechazo</strong>{{ pago.motivo_rechazo }}</div></div>{% else %}<div class="small text-muted mt-2">Revisado por {{ pago.revisado_por|default:'-' }}.</div>{% endif %}
                 {% endif %}
             </div>
         </article>

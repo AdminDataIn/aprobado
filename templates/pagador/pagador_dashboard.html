@@ -141,6 +141,12 @@ document.addEventListener('DOMContentLoaded', function () {
                 cell.textContent = value;
                 row.appendChild(cell);
             });
+            if (report.mensaje) {
+                const notice = document.createElement('small');
+                notice.className = 'd-block text-muted mt-1';
+                notice.textContent = report.mensaje;
+                row.lastElementChild.appendChild(notice);
+            }
             const actionCell = document.createElement('td');
             const link = document.createElement('a');
             link.className = 'btn btn-sm btn-outline-secondary';

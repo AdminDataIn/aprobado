@@ -963,6 +963,14 @@ class RevisionPagoBREBForm(forms.Form):
         return cleaned
 
 
+class CierrePagoBREBForm(forms.Form):
+    motivo = forms.CharField(max_length=1000)
+    evidencia = forms.CharField(max_length=120)
+    referencia = forms.CharField(max_length=120)
+    importe = forms.DecimalField(min_value=Decimal('0.01'), max_digits=12, decimal_places=2)
+    confirmado = forms.BooleanField(required=True)
+
+
 class InvestorInviteForm(forms.Form):
     email = forms.EmailField(label='Correo del inversionista')
     first_name = forms.CharField(label='Nombre', max_length=150)

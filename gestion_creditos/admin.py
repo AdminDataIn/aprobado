@@ -1085,7 +1085,8 @@ class PagoBREBAdmin(admin.ModelAdmin):
         'valor_aprobado', 'fecha_pago_reportada', 'referencia_reportada',
         'notas', 'fingerprint_reporte',
         'estado', 'clave_idempotencia', 'creado_en', 'revisado_en',
-        'revisado_por', 'motivo_rechazo', 'historial_pago', 'comprobante_protegido',
+        'revisado_por', 'motivo_rechazo', 'motivo_cierre', 'evidencia_cierre',
+        'referencia_conciliada', 'importe_conciliado', 'historial_pago', 'comprobante_protegido',
     )
     fields = readonly_fields
 

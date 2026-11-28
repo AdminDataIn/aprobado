@@ -1,5 +1,6 @@
 import mimetypes
 import os
+from collections import defaultdict
 from datetime import datetime, time, timedelta
 
 from django.contrib import messages
@@ -13,8 +14,9 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_POST
 
-from gestion_creditos.forms import RevisionPagoBREBForm
+from gestion_creditos.forms import CierrePagoBREBForm, RevisionPagoBREBForm
 from gestion_creditos.models import Empresa, PagoBREB
+from gestion_creditos.services.breb_close import aplicaciones_para_cierre, cerrar_pago_breb, usuario_puede_cerrar_pago_breb
 from gestion_creditos.services.breb_payments import (
     aprobar_pago_breb,
     obtener_configuracion_breb_activa,
@@ -101,6 +103,7 @@ def admin_pagos_breb_view(request):
         'detalles__credito__usuario',
         'detalles__cuota',
         'detalles__historial_pago',
+        'detalles__vinculo_cierre__asiento__pago',
     ).annotate(
         prioridad_revision=Case(
             When(estado=PagoBREB.Estado.PENDIENTE_VERIFICACION, then=Value(0)),
@@ -139,6 +142,20 @@ def admin_pagos_breb_view(request):
         )
 
     page_obj = Paginator(queryset, 10).get_page(request.GET.get('page'))
+    revisables = [
+        p for p in page_obj if p.estado == PagoBREB.Estado.PENDIENTE_VERIFICACION
+        and usuario_puede_cerrar_pago_breb(usuario=request.user, pago_breb=p)
+    ]
+    por_obligacion = defaultdict(list)
+    if revisables:
+        ids = {d.cuota_id for p in revisables for d in p.detalles.all() if d.cuota_id}
+        for asiento in aplicaciones_para_cierre(ids):
+            por_obligacion[asiento.cuota_id, asiento.credito_id, asiento.monto_total_aplicado].append(asiento)
+        for pago in revisables:
+            detalles = list(pago.detalles.all())
+            for detalle in detalles:
+                detalle.candidatos_cierre = por_obligacion[detalle.cuota_id, detalle.credito_id, detalle.valor_reportado]
+            pago.puede_cerrar_ui = bool(detalles) and all(d.candidatos_cierre for d in detalles)
     for pago in page_obj.object_list:
         extension = os.path.splitext(pago.comprobante.name or '')[1].lower()
         pago.comprobante_tipo_ui = 'pdf' if extension == '.pdf' else 'image'
@@ -168,7 +185,10 @@ def admin_decidir_pago_breb_view(request, pago_id):
     if not usuario_puede_revisar_pago_breb(usuario=request.user, pago_breb=pago):
         raise PermissionDenied('La revision BRE-B es exclusiva del equipo interno autorizado.')
 
-    form = RevisionPagoBREBForm(request.POST)
+    cierre = request.POST.get('accion') == 'cerrar_sin_aplicacion'
+    if cierre and not usuario_puede_cerrar_pago_breb(usuario=request.user, pago_breb=pago):
+        raise PermissionDenied('Se requiere el permiso explícito de cierre BRE-B.')
+    form = CierrePagoBREBForm(request.POST) if cierre else RevisionPagoBREBForm(request.POST)
     if not form.is_valid():
         for errores in form.errors.values():
             for error in errores:
@@ -176,7 +196,14 @@ def admin_decidir_pago_breb_view(request, pago_id):
         return redirect('gestion:pagos_breb')
 
     try:
-        if request.POST.get('accion') == 'aprobar':
+        if cierre:
+            vinculos = {d.pk: request.POST.get(f'asiento_{d.pk}') for d in pago.detalles.all()}
+            _, efectuado = cerrar_pago_breb(pago_breb=pago, usuario=request.user, vinculos=vinculos, **form.cleaned_data)
+            if efectuado:
+                messages.success(request, 'Reporte cerrado sin aplicación. No se registró un nuevo pago.')
+            else:
+                messages.info(request, 'El reporte ya estaba cerrado con esta conciliación.')
+        elif request.POST.get('accion') == 'aprobar':
             valores_aprobados = {
                 detalle.pk: request.POST.get(f'valor_detalle_{detalle.pk}')
                 for detalle in pago.detalles.all()
