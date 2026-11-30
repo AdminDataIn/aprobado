@@ -321,6 +321,31 @@ def _monto_aprobado_detalle(detalle, valores_aprobados):
     return _decimal_positivo(valor, mensaje='El valor aprobado debe ser mayor a cero.')
 
 
+def _verificar_soporte_breb(pago):
+    if not pago.comprobante or not pago.hash_comprobante:
+        raise ValidationError('El reporte no tiene soporte verificable.')
+    try:
+        with pago.comprobante.open('rb') as archivo:
+            if not archivo.size or calcular_hash_archivo(archivo) != pago.hash_comprobante:
+                raise ValidationError('El comprobante no coincide con su huella.')
+    except OSError:
+        raise ValidationError('No fue posible verificar el comprobante privado.') from None
+
+
+def _exigir_transferencia_breb_sin_resolver(pago, referencia_banco):
+    # Serialize decisions on the same bank transfer even across distinct credits.
+    if connection.vendor == 'postgresql':
+        with connection.cursor() as cursor:
+            for clave in ('breb:ref:' + referencia_banco, 'breb:soporte:' + pago.hash_comprobante):
+                cursor.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))', [clave])
+    anteriores = PagoBREB.objects.filter(estado__in=(
+        PagoBREB.Estado.APROBADO, PagoBREB.Estado.CERRADO_SIN_APLICACION,
+    )).exclude(pk=pago.pk).annotate(
+        ref_banco=Upper(Trim(Coalesce('referencia_conciliada', 'referencia_reportada'))))
+    if anteriores.filter(Q(ref_banco=referencia_banco) | Q(hash_comprobante=pago.hash_comprobante)).exists():
+        raise ValidationError('La referencia bancaria o el comprobante ya respaldan otro reporte resuelto.')
+
+
 @transaction.atomic
 def aprobar_pago_breb(*, pago_breb, usuario, valores_aprobados=None, valor_aprobado=None,
                       referencia_conciliada=None, importe_conciliado=None):
@@ -365,23 +390,9 @@ def aprobar_pago_breb(*, pago_breb, usuario, valores_aprobados=None, valor_aprob
         raise ValidationError('La referencia bancaria no coincide con la reportada.')
     if sum(d.valor_reportado for d in detalles) != pago.valor_reportado or sum(montos.values()) != importe_banco:
         raise ValidationError('La cabecera, la distribucion reportada o el importe bancario no concilian.')
-    if not pago.comprobante or not pago.hash_comprobante:
-        raise ValidationError('El reporte no tiene soporte verificable.')
-    try:
-        with pago.comprobante.open('rb') as archivo:
-            if not archivo.size or calcular_hash_archivo(archivo) != pago.hash_comprobante:
-                raise ValidationError('El comprobante no coincide con su huella.')
-    except OSError:
-        raise ValidationError('No fue posible verificar el comprobante privado.') from None
-    # Different reports can lock disjoint credits while sharing a single bank transfer.
-    if connection.vendor == 'postgresql':
-        with connection.cursor() as cursor:
-            for clave in ('breb:ref:' + referencia_banco, 'breb:soporte:' + pago.hash_comprobante):
-                cursor.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))', [clave])
-    anteriores = PagoBREB.objects.filter(estado=PagoBREB.Estado.APROBADO).annotate(
-        ref_banco=Upper(Trim(Coalesce('referencia_conciliada', 'referencia_reportada'))))
-    if anteriores.filter(Q(ref_banco=referencia_banco) | Q(hash_comprobante=pago.hash_comprobante)).exists():
-        raise ValidationError('La referencia bancaria o el comprobante ya respaldan un reporte aplicado.')
+    _verificar_soporte_breb(pago)
+    _exigir_transferencia_breb_sin_resolver(pago, referencia_banco)
+    pago.referencia_conciliada = referencia_banco
 
     ahora = timezone.now()
     total_aprobado = Decimal('0.00')
@@ -445,6 +456,7 @@ def aprobar_pago_breb(*, pago_breb, usuario, valores_aprobados=None, valor_aprob
             usuario=usuario,
             empresa=pago.empresa,
             fecha_aplicacion=ahora,
+            reporte_breb=pago,
             notas=(
                 f'Pago BRE-B agrupado verificado. Reporte #{pago.pk}, detalle #{detalle.pk}. '
                 f'Valor reportado: ${detalle.valor_reportado:,.2f}.'

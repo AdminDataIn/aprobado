@@ -1,9 +1,11 @@
 import hashlib
+from uuid import uuid4
 from datetime import timedelta
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -45,6 +47,7 @@ def build_obligaciones_pendientes_empresa(empresa, limit=30):
     return obligaciones
 
 
+@transaction.atomic
 def aplicar_pago_obligaciones_seleccionadas(
     *,
     empresa,
@@ -75,6 +78,11 @@ def aplicar_pago_obligaciones_seleccionadas(
         proof_bytes = comprobante.read()
         proof_name = getattr(comprobante, 'name', 'comprobante')
 
+    grupo = f'seleccion:{uuid4().hex}'
+    huella = hashlib.sha256(proof_bytes).hexdigest() if proof_bytes else ''
+    list(Credito.objects.select_for_update().filter(
+        pk__in={item['credito'].pk for item in obligaciones},
+    ).order_by('pk').values_list('pk', flat=True))
     for item in obligaciones:
         credito = item['credito']
         referencia = (
@@ -95,6 +103,8 @@ def aplicar_pago_obligaciones_seleccionadas(
             comprobante=proof_copy,
             notas=nota,
             fecha_aplicacion=fecha_aplicacion,
+            grupo_conciliacion=grupo,
+            huella_conciliacion=huella,
         )
         if created:
             pagos_aplicados.append(pago)

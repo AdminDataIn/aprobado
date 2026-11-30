@@ -963,6 +963,31 @@ class RevisionPagoBREBForm(forms.Form):
         return cleaned
 
 
+class CierrePagoBREBForm(forms.Form):
+    motivo = forms.CharField(max_length=1000)
+    evidencia = forms.CharField(max_length=120)
+    referencia = forms.CharField(max_length=120)
+    importe = forms.DecimalField(min_value=Decimal('0.01'), max_digits=12, decimal_places=2)
+    confirmado = forms.BooleanField(required=True)
+
+
+class ResolucionConflictoBREBForm(forms.Form):
+    credito = forms.IntegerField(min_value=1)
+    ejecutor = forms.IntegerField(min_value=1)
+    canal = forms.ChoiceField(choices=(('ADMIN', 'Manual interno'), ('BREB', 'Aprobación BRE-B')))
+    reporte_pago = forms.IntegerField(min_value=1, required=False)
+    metodo = forms.ChoiceField(choices=(
+        ('OFFLINE_MANUAL', 'Offline manual'), ('TRANSFERENCIA_DIRECTA', 'Transferencia directa'),
+    ), required=False)
+    monto = forms.DecimalField(min_value=Decimal('0.01'), max_digits=12, decimal_places=2)
+    referencia_reporte = forms.CharField(max_length=120)
+    referencia = forms.CharField(max_length=120)
+    referencia_previa = forms.CharField(max_length=120, required=False)
+    motivo = forms.CharField(max_length=1000)
+    evidencia = forms.CharField(max_length=120)
+    comprobante = forms.FileField(required=False, max_length=150)
+
+
 class InvestorInviteForm(forms.Form):
     email = forms.EmailField(label='Correo del inversionista')
     first_name = forms.CharField(label='Nombre', max_length=150)

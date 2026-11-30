@@ -366,6 +366,11 @@ def _build_pagador_dashboard_context(request, *, forced_linea=None):
                 'obligaciones': pago.cantidad_detalles,
                 'total': format(pago.valor_reportado, '.2f'),
                 'estado': pago.get_estado_display(),
+                'mensaje': (
+                    'El reporte fue cerrado porque la transferencia correspondiente ya había sido aplicada. '
+                    'No es necesario realizar un nuevo pago por este reporte.'
+                    if pago.estado == PagoBREB.Estado.CERRADO_SIN_APLICACION else ''
+                ),
                 'comprobante_url': reverse('pagador:pago_breb_comprobante', args=[pago.pk]),
             }
             for pago in reportes_breb

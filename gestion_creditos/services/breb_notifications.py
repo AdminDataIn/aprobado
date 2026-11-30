@@ -1,5 +1,6 @@
 """Outbox BRE-B: reserve before SMTP; uncertain deliveries never retry blindly."""
 import logging
+import smtplib
 
 from django.db import connection, transaction
 from django.utils import timezone
@@ -79,6 +80,14 @@ def enviar_alerta_interna(evento_id):
         evento.estado = Estado.ENVIADA if enviado == 1 else Estado.INCIERTA
         evento.codigo_error = '' if enviado == 1 else 'SMTP_SIN_CONFIRMACION'
         evento.enviado_en = timezone.now() if enviado == 1 else None
+    except (smtplib.SMTPConnectError, smtplib.SMTPHeloError, smtplib.SMTPAuthenticationError):
+        evento.estado = Estado.FALLIDA
+        evento.codigo_error = 'SMTP_FALLO_ANTES_DATOS'
+    except (smtplib.SMTPSenderRefused, smtplib.SMTPRecipientsRefused, smtplib.SMTPDataError) as error:
+        # Only a negative DATA response proves that this submission was rejected.
+        rechazado = not isinstance(error, smtplib.SMTPDataError) or 400 <= error.smtp_code <= 599
+        evento.estado = Estado.FALLIDA if rechazado else Estado.INCIERTA
+        evento.codigo_error = 'SMTP_RECHAZO_EXPLICITO' if rechazado else 'SMTP_RESULTADO_INCIERTO'
     except Exception:
         evento.estado = Estado.INCIERTA
         evento.codigo_error = 'SMTP_RESULTADO_INCIERTO'
