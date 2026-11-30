@@ -1,0 +1,10 @@
+{% extends "admin/change_list.html" %}
+{% block content %}
+<p><strong>Escrituras financieras de Libranza:</strong> {% if contenida %}contenidas{% else %}habilitadas{% endif %}</p>
+{% if puede_operar %}
+<form method="post">{% csrf_token %}{{ form_transicion.as_p }}
+  <input type="submit" value="Registrar transición">
+</form>
+{% endif %}
+{{ block.super }}
+{% endblock %}

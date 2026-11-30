@@ -2388,6 +2388,24 @@ class DetalleContablePago(models.Model):
         return f'{self.pago.referencia_pago} - {cuota_label} - ${self.monto_total_aplicado}'
 
 
+class TransicionContencionBREB(models.Model):
+    """Ledger for the single Libranza/BRE-B financial write scope."""
+    contenida = models.BooleanField()
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    motivo = models.CharField(max_length=300)
+    ticket = models.CharField(max_length=80)
+    fecha = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        default_permissions = ('view',)
+        permissions = [
+            ('contain_libranza_writes', 'Activar contencion de escrituras Libranza'),
+            ('resume_libranza_writes', 'Retirar contencion de escrituras Libranza'),
+        ]
+        verbose_name = 'transición de contención financiera BRE-B'
+        verbose_name_plural = 'contención financiera BRE-B'
+
+
 class VinculoCierrePagoBREB(models.Model):
     detalle = models.OneToOneField(PagoBREBDetalle, on_delete=models.PROTECT, related_name='vinculo_cierre')
     asiento = models.OneToOneField(DetalleContablePago, on_delete=models.PROTECT, related_name='cierre_breb')

@@ -349,6 +349,8 @@ def _exigir_transferencia_breb_sin_resolver(pago, referencia_banco):
 @transaction.atomic
 def aprobar_pago_breb(*, pago_breb, usuario, valores_aprobados=None, valor_aprobado=None,
                       referencia_conciliada=None, importe_conciliado=None):
+    from .breb_contencion import admitir
+    admitir()
     pago = PagoBREB.objects.select_for_update(of=('self',)).get(pk=pago_breb.pk)
     _exigir_permiso_revision(usuario=usuario, pago_breb=pago)
 
@@ -513,6 +515,8 @@ def aprobar_pago_breb(*, pago_breb, usuario, valores_aprobados=None, valor_aprob
 
 @transaction.atomic
 def rechazar_pago_breb(*, pago_breb, usuario, motivo):
+    from .breb_contencion import admitir
+    admitir()
     pago = PagoBREB.objects.select_for_update(of=('self',)).get(pk=pago_breb.pk)
     _exigir_permiso_revision(usuario=usuario, pago_breb=pago)
     if pago.estado != PagoBREB.Estado.PENDIENTE_VERIFICACION:

@@ -226,9 +226,11 @@ def resolver_conflicto(*, reporte, credito, revisor, ejecutor, monto, referencia
                        motivo, evidencia, metodo, origen=ADMIN, huella='', reporte_pago=None,
                        referencia_previa='', clase='CUOTAS'):
     from gestion_creditos.credit_services import plan_pago_guardado
+    from .breb_contencion import admitir
 
     if not puede_resolver_conflicto(revisor) or revisor.pk in (reporte.usuario_id, ejecutor.pk):
         raise PermissionDenied('Se requiere un revisor interno distinto del aplicador y del titular del reporte.')
+    admitir()
     if not ejecutor.is_active or not ejecutor.is_staff or hasattr(ejecutor, 'perfil_pagador'):
         raise ValidationError('Designa un aplicador interno habilitado.')
     if origen not in (ADMIN, BREB) or (

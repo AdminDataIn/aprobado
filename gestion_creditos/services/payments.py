@@ -58,7 +58,9 @@ def aplicar_pago_obligaciones_seleccionadas(
     comprobante=None,
 ):
     from gestion_creditos import credit_services
+    from .breb_contencion import admitir_creditos
 
+    admitir_creditos({item['credito'].pk for item in obligaciones})
     fecha_aplicacion = timezone.now()
     firma_pago = _construir_firma_pago_obligaciones(
         empresa=empresa,

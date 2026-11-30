@@ -17,6 +17,7 @@ from .models import Credito, HistorialEstado, CuentaAhorro, MovimientoAhorro, Co
 from .services.accounting import registrar_detalle_contable_abono_capital, registrar_detalle_contable_pago
 from .services.tasa_service import obtener_tasa_credito
 from .services import dashboard_metrics
+from .services import breb_contencion
 from .services.libranza_rules import (
     calcular_primera_fecha_pago_libranza,
     obtener_fecha_primera_cuota_credito,
@@ -322,6 +323,7 @@ def actualizar_saldo_tras_pago(credito, monto_pagado, pago=None, *, diferir_avis
     """
     credito_id = credito.id
     es_breb = pago is not None and pago.origen_registro == HistorialPago.OrigenRegistro.REPORTE_BREB
+    breb_contencion.admitir_creditos([credito_id])
     credito = Credito.objects.select_for_update().get(id=credito_id)
 
     # ✅ Validar y completar datos críticos si faltan
@@ -689,6 +691,7 @@ def reconciliar_pago_manual_por_tolerancia(pago, *, cuota=None, usuario=None):
     if cuota is None:
         raise ValidationError('Debe seleccionar una cuota individual.')
     # Sin joins: orden de locks explicito pago -> credito -> cuota.
+    breb_contencion.admitir_creditos([pago.credito_id])
     pago = HistorialPago.objects.select_for_update().get(pk=pago.pk)
     credito = Credito.objects.select_for_update().get(pk=pago.credito_id)
     cuota = CuotaAmortizacion.objects.select_for_update().get(pk=cuota.pk)
@@ -1511,6 +1514,7 @@ def registrar_pago_credito(
     if existente:
         return existente, False
 
+    breb_contencion.admitir_creditos([credito.pk])
     credito = Credito.objects.select_for_update().get(pk=credito.pk)
     if guardado:
         existente = pago_previo()
@@ -1682,6 +1686,7 @@ def procesar_lote_pago_empresa(lote, usuario=None, comprobante=None, notas=''):
 
         huella_lote = obtener_huella_pago(comprobante)
         with transaction.atomic():
+            breb_contencion.admitir_creditos({p['credito_id'] for p in pagos_validos})
             if comprobante:
                 lote.comprobante = comprobante
             if notas:
@@ -1718,6 +1723,8 @@ def procesar_lote_pago_empresa(lote, usuario=None, comprobante=None, notas=''):
             lote.errores_count = 0
             lote.estado = LotePagoEmpresa.EstadoLote.PROCESADO
             lote.save(update_fields=['checksum', 'pagos_aplicados', 'errores_count', 'estado'])
+    except breb_contencion.EscrituraContenida as exc:
+        return 0, exc.messages  # Leave the draft available for reconciliation.
     except Exception as e:
         logger.error(f"Error al procesar la carga de pagos {lote.id}: {e}")
         errores.append(f"Error inesperado al procesar la carga de pagos: {e}")
@@ -2533,6 +2540,7 @@ def aplicar_abono_credito(credito, monto_abono, tipo_abono, usuario, referencia_
     from .models import ReestructuracionCredito
     from .services import breb_guard
 
+    breb_contencion.admitir_creditos([credito.pk])
     credito = Credito.objects.select_for_update().get(pk=credito.pk)
     monto_abono = _redondear_valor_monetario(monto_abono)
     if monto_abono <= Decimal('0.00'):

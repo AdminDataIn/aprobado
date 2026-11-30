@@ -1,6 +1,8 @@
 from .common import *
-from .common import _build_capacidad_descuento_context, _obtener_decision_pagador
+from .common import _build_capacidad_descuento_context, _obtener_decision_pagador, _map_wompi_status_to_intent
 from ..models import CuotaAmortizacion
+from ..services.breb_contencion import admitir_creditos, EscrituraContenida
+from django.db import transaction as db_transaction
 from django.core.exceptions import PermissionDenied
 from django.utils.formats import number_format
 from ..services.aprobacion_pagador_libranza import (
@@ -1752,17 +1754,13 @@ def procesar_pago_wompi_view(request):
         client = WompiClient()
         redirect_url = request.build_absolute_uri(reverse('pagador:pago_wompi_callback'))
 
-        intent = WompiIntent.objects.create(
-            credito=credito,
-            referencia=reference,
-            amount_in_cents=amount_in_cents,
-            payment_method=payment_method_type,
-            status=WompiIntent.Estado.CREATED,
-            usuario=request.user,
-            ip_address=client_ip,
-            user_agent=user_agent,
-            referer=referer
-        )
+        with db_transaction.atomic():
+            admitir_creditos([credito.pk])
+            intent = WompiIntent.objects.create(
+                credito=credito, referencia=reference, amount_in_cents=amount_in_cents,
+                payment_method=payment_method_type, status=WompiIntent.Estado.CREATED,
+                usuario=request.user, ip_address=client_ip, user_agent=user_agent, referer=referer,
+            )
 
         if payment_method_type == 'CARD':
             card_token_response = client.tokenize_card(
@@ -1896,6 +1894,9 @@ def procesar_pago_wompi_view(request):
             return JsonResponse({'error': str(e)}, status=400)
         messages.error(request, f'Error al procesar el pago: {str(e)}')
         return redirect('pagador:dashboard')
+    except EscrituraContenida:
+        return JsonResponse({'status': 'escritura_contenida' if intent is None else 'pendiente_conciliacion',
+                             'mensaje': 'No repita el cobro. Consulte a Tesorería.'}, status=503)
     except Exception as e:
         logger.error(f'Error inesperado: {str(e)}')
         if intent:
@@ -1962,6 +1963,7 @@ def pago_wompi_callback_view(request):
                 pagos_exitosos = 0
 
                 with transaction.atomic():
+                    admitir_creditos({p['credito_id'] for p in pagos_csv_pendientes})
                     for pago_info in pagos_csv_pendientes:
                         credito = Credito.objects.filter(id=pago_info['credito_id']).first()
                         if credito:
@@ -2042,6 +2044,8 @@ def pago_wompi_callback_view(request):
         logger.error(f'Error al consultar transaccion: {str(e)}')
         messages.error(request, 'Error al verificar el estado del pago.')
         return redirect('pagador:dashboard')
+    except EscrituraContenida:
+        return JsonResponse({'status': 'pendiente_conciliacion', 'mensaje': 'No repita el cobro.'}, status=503)
 
 
 @login_required(login_url='/pagador/login/')

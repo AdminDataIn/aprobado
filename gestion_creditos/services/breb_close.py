@@ -77,6 +77,8 @@ def _misma_transferencia(movimiento, referencia, huella, lote, cache_soportes):
 
 @transaction.atomic
 def cerrar_pago_breb(*, pago_breb, usuario, motivo, evidencia, referencia, importe, vinculos, confirmado):
+    from .breb_contencion import admitir
+    admitir()
     pago = PagoBREB.objects.select_for_update().get(pk=pago_breb.pk)
     _exigir_permiso_revision(usuario=usuario, pago_breb=pago)
     if not usuario_puede_cerrar_pago_breb(usuario=usuario, pago_breb=pago):

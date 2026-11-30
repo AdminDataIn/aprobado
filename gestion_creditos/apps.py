@@ -7,3 +7,4 @@ class GestionCreditosConfig(AppConfig):
 
     def ready(self):
         from . import checks  # noqa: F401
+        from .services import breb_contencion  # noqa: F401 (connection protocol)
