@@ -226,6 +226,36 @@ def operar_movil(request, producto, sesion_id, accion):
     return _operar_movil(request, producto, sesion_id, accion)
 
 
+@sensitive_variables()
+def _diagnostico(request, producto, sesion_id, **auth):
+    from gestion_creditos.views.common import _rate_limit_simple
+    if not _rate_limit_simple(request, 'captura-diagnostico', limit=12, window=600):
+        return JsonResponse({'ok': False}, status=429)
+    length = request.META.get('CONTENT_LENGTH', '')
+    if not length.isascii() or not length.isdecimal() or len(length) > 4 or int(length) > 4096 or request.FILES:
+        raise ValidationError('Diagnostico invalido.')
+    servicio.registrar_diagnostico(
+        sesion_id=sesion_id, producto=producto, solicitud_id=_contexto_id(request), datos=request.POST, **auth,
+    )
+    return JsonResponse({'ok': True})
+
+
+@privado
+@login_required
+@require_POST
+@sensitive_post_parameters()
+def diagnostico(request, producto, sesion_id):
+    return _diagnostico(request, producto, sesion_id, actor=request.user, vinculo=request.session.session_key)
+
+
+@respuesta_movil
+@require_POST
+@sensitive_post_parameters()
+@sensitive_variables()
+def diagnostico_movil(request, producto, sesion_id):
+    return _diagnostico(request, producto, sesion_id, grant=request.COOKIES.get(CAPTURE_GRANT_COOKIE, ''))
+
+
 def _staff_documental(usuario):
     return (usuario.is_active and usuario.is_staff and not hasattr(usuario, 'perfil_pagador')
             and usuario.has_perm('gestion_creditos.view_identity_documents'))

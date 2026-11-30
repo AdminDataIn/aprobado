@@ -287,7 +287,7 @@
   const orientation = window.matchMedia('(orientation: landscape)');
   let resumePortrait = false;
   let step = 'ready', side = 'FRONTAL', busy = false, terminal = false, redeemed = false;
-  let checking = false;
+  let checking = false, rejectedAttempts = 0;
 
   function stopCamera() {
     ++generation;
@@ -447,7 +447,9 @@
   }
   function nextSide(data) {
     const sides = data.lados || [];
-    side = sides.includes('FRONTAL') ? 'TRASERA' : 'FRONTAL';
+    const pending = sides.includes('FRONTAL') ? 'TRASERA' : 'FRONTAL';
+    if (pending !== side) rejectedAttempts = 0;
+    side = pending;
     show(sides.includes('FRONTAL') && sides.includes('TRASERA') ? 'finish' : 'ready',
       sides.length ? 'Foto recibida correctamente.' : '');
   }
@@ -505,15 +507,15 @@
         media.getTracks().forEach(track => track.stop()); return;
       }
       stream = media; video.srcObject = media; video.muted = true;
+      media.getVideoTracks().forEach(track => track.addEventListener('ended', () => {
+        if (stream === media) { stopCamera(); show('ready', 'La c\u00e1mara se desconect\u00f3. Vuelve a abrirla.'); }
+      }));
       show('live');
       await video.play();
       if (run !== generation) return;
       clearTimeout(cameraTimer); take.disabled = false;
       configureTrack(media.getVideoTracks()[0], run);
       updateGuide();
-      media.getVideoTracks().forEach(track => track.addEventListener('ended', () => {
-        if (stream === media) { stopCamera(); show('ready', 'La c\u00e1mara se desconect\u00f3. Vuelve a abrirla.'); }
-      }));
     }).catch(error => {
       if (run !== generation) return;
       stopCamera(); show('ready', cameraError(error));
@@ -568,8 +570,26 @@
   });
 
   const MAX_BYTES = 8 * 1024 * 1024, MAX_PIXELS = 20000000;
+  const captureVersion = 'id01f-p0-1';
   const sufficientPixels = (w, h) => Math.min(w, h) >= 240 && Math.max(w, h) >= 384;
-  const resolutionMessage = 'El documento no tiene suficiente resoluci\u00f3n. Ac\u00e9rcalo sin cortar las esquinas y repite.';
+  const resolutionMessage = 'El recorte no tiene suficiente resoluci\u00f3n. Acerca el documento sin cortar las esquinas y repite.';
+  const lowCameraMessage = 'La c\u00e1mara entrega una resoluci\u00f3n insuficiente. Prueba con la c\u00e1mara trasera o abre el enlace en Safari o Chrome.';
+  const unavailableMessage = 'No pudimos comprobar el recorte. Repite la foto. Si vuelve a ocurrir, abre el enlace en Safari o Chrome.';
+  const rejectPhoto = (rejectionCode, message, size) => ({decision: 'reject', rejectionCode, message, document: size});
+  function reportRejection(result, frame) {
+    if (++rejectedAttempts !== 2 || !result.rejectionCode) return;
+    const data = new FormData();
+    data.set('codigo', result.rejectionCode);
+    data.set('lado', side);
+    data.set('version', captureVersion);
+    data.set('intento', String(rejectedAttempts));
+    data.set('fotograma_ancho', String(frame.width));
+    data.set('fotograma_alto', String(frame.height));
+    data.set('region_ancho', String(Math.round((result.document?.w || 0) * frame.width)));
+    data.set('region_alto', String(Math.round((result.document?.h || 0) * frame.height)));
+    // Diagnostic delivery must not delay a retry or affect capture authorization.
+    void action('diagnostico', data).catch(() => {});
+  }
   function withTimeout(promise, milliseconds) {
     let timer;
     return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(problem('La camara tardo demasiado. Intenta nuevamente.')), milliseconds); })])
@@ -595,7 +615,9 @@
     try {
       for (let attempt = 0; attempt < 6; attempt++) {
         canvas.width = Math.floor(width * scale); canvas.height = Math.floor(height * scale);
-        if (!sufficientPixels(canvas.width, canvas.height)) throw problem(resolutionMessage);
+        if (!sufficientPixels(canvas.width, canvas.height)) {
+          throw Object.assign(problem(resolutionMessage), {qualityCode: 'resolution'});
+        }
         const context = canvas.getContext('2d');
         if (!context) throw problem('No pudimos preparar la foto. Abre la camara e intenta nuevamente.');
         context.drawImage(source, x, y, width, height, 0, 0, canvas.width, canvas.height);
@@ -608,7 +630,9 @@
     } finally { canvas.width = canvas.height = 0; }
   }
   take.addEventListener('click', () => operation(async () => {
-    if (!stream || !video.videoWidth || !video.videoHeight) throw problem('Espera a que la c\u00e1mara muestre el documento.');
+    if (!stream || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+      throw problem('La c\u00e1mara a\u00fan no entrega una imagen. Vuelve a abrirla y espera a ver el documento.');
+    }
     // The frozen video frame shares the guide geometry; native stills can have a different field of view.
     const frame = freezeFrame();
     stopCamera();
@@ -618,18 +642,31 @@
     try {
       const expected = frameFor(frame.width, frame.height);
       let result;
-      try {
-        result = await withTimeout(window.DocumentCaptureQuality.analyzeSource(frame, frame.width, frame.height, {expected}), 5000);
-      } catch (_) { /* Manual review can use only the visible guide, never the full frame. */ }
+      if (!sufficientPixels(frame.width, frame.height)) {
+        result = rejectPhoto('camera_resolution', lowCameraMessage);
+      } else {
+        try {
+          result = await withTimeout(window.DocumentCaptureQuality.analyzeSource(
+            frame, frame.width, frame.height, {expected, guidedRecovery: true}), 5000);
+        } catch (_) { /* Do not encode an image that could not be checked. */ }
+      }
       if (!current()) return;
-      result ||= {decision: 'review', message: 'No pudimos revisar la calidad. Repite o confirma que el recorte est\u00e1 n\u00edtido y completo.'};
+      result ||= rejectPhoto('unavailable', unavailableMessage);
       let photo;
-      if (result.decision !== 'reject') {
-        const documentSize = result.document || expected;
-        if (!sufficientPixels(documentSize.w * frame.width, documentSize.h * frame.height)) {
-          result = {decision: 'reject', message: resolutionMessage};
+      if (result.decision === 'pass' || result.decision === 'review') {
+        const size = result.document;
+        if (!size || !result.region) {
+          result = rejectPhoto('unavailable', unavailableMessage);
+        } else if (!sufficientPixels(size.w * frame.width, size.h * frame.height)) {
+          const guideFits = sufficientPixels(expected.w * frame.width, expected.h * frame.height);
+          result = guideFits ? rejectPhoto('resolution', resolutionMessage, size)
+            : rejectPhoto('camera_resolution', lowCameraMessage, size);
         } else {
-          photo = await encodePhoto(frame, result.decision === 'review' ? expected : result.region);
+          try { photo = await encodePhoto(frame, result.region); }
+          catch (error) {
+            if (!error.qualityCode) throw error;
+            result = rejectPhoto(error.qualityCode, error.message, size);
+          }
         }
       }
       if (!current()) return;
@@ -637,6 +674,7 @@
         blob = photo; previewURL = URL.createObjectURL(blob); preview.src = previewURL;
       }
       quality = result;
+      if (quality.decision === 'reject') reportRejection(quality, frame);
       show('preview', quality.message || 'Revisa el recorte: toda la informaci\u00f3n y las cuatro esquinas deben verse con nitidez.');
     } catch (error) {
       if (current()) throw error;

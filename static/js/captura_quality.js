@@ -9,10 +9,11 @@
     minOccupancy: .30, frameMargin: .16, edgeMargin: .015,
     minTexture: .008, maxTexture: .32, textureTiles: 3, interiorInset: .12,
     recoveryCannyLow: 6, recoveryCannyHigh: 16,
-    cropMargin: .04, sameRegion: .82,
+    cropMargin: .04, sameRegion: .82, guideMargin: .08, guideMinSide: .70,
   });
   const messages = Object.freeze({
     dark: 'La imagen est\u00e1 demasiado oscura. Busca un lugar con mejor luz.',
+    empty: 'La c\u00e1mara no entreg\u00f3 una imagen visible. Repite cuando veas el documento en el visor.',
     bright: 'Hay demasiada luz o reflejo sobre el documento. Cambia el \u00e1ngulo y repite.',
     blur: 'La foto est\u00e1 un poco borrosa. Mant\u00e9n el tel\u00e9fono firme y vuelve a intentarlo.',
     missing: 'No distinguimos un documento completo. Ubica toda la c\u00e9dula dentro del marco y repite.',
@@ -22,9 +23,10 @@
     small: 'El documento se ve muy peque\u00f1o. Ac\u00e9rcalo un poco, sin perder el enfoque.',
     framing: 'Aseg\u00farate de que las cuatro esquinas est\u00e9n visibles y el documento est\u00e9 centrado.',
     ambiguous: 'No pudimos distinguir un solo documento completo. Usa un fondo liso y repite la foto.',
-    unavailable: 'No pudimos revisar la calidad autom\u00e1ticamente. Repite la foto o confirma que est\u00e1 n\u00edtida y completa antes de usarla.',
+    unavailable: 'No pudimos comprobar el recorte. Repite la foto. Si vuelve a ocurrir, abre el enlace en Safari o Chrome.',
+    guided: 'Revisa el recorte recuperado. Si falta una esquina o alg\u00fan dato, repite la foto.',
   });
-  const degraded = () => ({decision: 'review', reasons: ['unavailable'], message: messages.unavailable});
+  const degraded = () => ({decision: 'reject', reasons: ['unavailable'], rejectionCode: 'unavailable', message: messages.unavailable});
   function regionStats(gray, edges, width, height, box) {
     const x0 = Math.max(1, Math.floor(box.x)), y0 = Math.max(1, Math.floor(box.y));
     const x1 = Math.min(width - 1, Math.ceil(box.x + box.w)), y1 = Math.min(height - 1, Math.ceil(box.y + box.h));
@@ -42,7 +44,7 @@
       if (edges[i]) { edgeCount++; tiles[tile]++; }
     }
     if (!n) throw new Error('Empty analysis area');
-    return {dark: dark / n, bright: bright / n, contrast: Math.sqrt(Math.max(0, square / n - (total / n) ** 2)),
+    return {empty: square === 0, dark: dark / n, bright: bright / n, contrast: Math.sqrt(Math.max(0, square / n - (total / n) ** 2)),
       blur: lapSquare / n - (lap / n) ** 2, texture: edgeCount / n,
       tiles: Array.from(tiles).filter((v, i) => v / Math.max(1, counts[i]) >= config.minTexture).length,
       litTiles: Array.from(lit, (v, i) => v / Math.max(1, counts[i]))};
@@ -101,7 +103,7 @@
       rejectionCode: result.rejectionCode || null,
     }} : result;
     const flags = emptyChecks();
-    if (stats.dark >= config.darkFraction) { flags.exposure_ok = false; return finish(reject('dark', flags)); }
+    if (stats.dark >= config.darkFraction) { flags.exposure_ok = false; return finish(reject(stats.empty ? 'empty' : 'dark', flags)); }
     if (stats.bright >= config.brightFraction) { flags.exposure_ok = false; return finish(reject('bright', flags)); }
 
     function inspect(box, detection) {
@@ -128,7 +130,12 @@
       if (!checks.blur_ok) return fail('blur');
       checks.document_present = inside.texture >= config.minTexture && inside.texture <= config.maxTexture && inside.tiles >= config.textureTiles;
       if (!checks.document_present) return fail('missing', 'missing_texture');
-      if (occupancy < config.minOccupancy) { checks.framing_ok = false; return fail('small'); }
+      if (occupancy < config.minOccupancy) {
+        checks.framing_ok = false;
+        const failure = fail('small');
+        failure.result.document = {w: box.w / width, h: box.h / height};
+        return failure;
+      }
       checks.framing_ok = box.x > width * config.edgeMargin && box.y > height * config.edgeMargin &&
         box.x + box.w < width * (1 - config.edgeMargin) && box.y + box.h < height * (1 - config.edgeMargin) &&
         Math.abs(offsetX) < config.frameMargin && Math.abs(offsetY) < config.frameMargin;
@@ -179,15 +186,46 @@
     }
     return finish(reject('missing', flags, 'missing_no_contour'));
   }
-  async function analyzeSource(source, width, height, {expected, diagnostics = false, forCrop = true} = {}) {
+  const analysisScale = ({w, h}) => Math.min(1, config.maxSide / Math.max(w, h));
+
+  function searchGuide(sample, expected, full) {
+    const gx = expected.x * full.w, gy = expected.y * full.h;
+    const gw = expected.w * full.w, gh = expected.h * full.h;
+    const x = Math.max(0, Math.floor(gx - gw * config.guideMargin));
+    const y = Math.max(0, Math.floor(gy - gh * config.guideMargin));
+    const area = {x, y, w: Math.min(full.w, Math.ceil(gx + gw * (1 + config.guideMargin))) - x,
+      h: Math.min(full.h, Math.ceil(gy + gh * (1 + config.guideMargin))) - y};
+    if (analysisScale(area) <= analysisScale(full)) return null;
+    // Re-read the original frame, not the reduced analysis canvas. The guide is a search
+    // area, never the output crop: a full four-sided contour must earn acceptance.
+    const result = sample(area, {x: (gx - x) / area.w, y: (gy - y) / area.h, w: gw / area.w, h: gh / area.h});
+    if (result.decision !== 'pass') return null;
+    const {document: box, region} = result;
+    if (box.w * area.w < gw * config.guideMinSide || box.h * area.h < gh * config.guideMinSide) return null;
+    return {...result, decision: 'review', reasons: ['guided'], message: messages.guided,
+      document: {w: box.w * area.w / full.w, h: box.h * area.h / full.h},
+      region: {x: (x + region.x * area.w) / full.w, y: (y + region.y * area.h) / full.h,
+        w: region.w * area.w / full.w, h: region.h * area.h / full.h}};
+  }
+
+  async function analyzeSource(source, width, height, {expected, diagnostics = false, forCrop = true, guidedRecovery = false} = {}) {
     const start = performance.now(), canvas = document.createElement('canvas');
-    try {
-      const scale = Math.min(1, config.maxSide / Math.max(width, height));
-      canvas.width = Math.max(1, Math.round(width * scale)); canvas.height = Math.max(1, Math.round(height * scale));
+    const full = {x: 0, y: 0, w: width, h: height};
+    function sample(area, frame) {
+      const scale = analysisScale(area);
+      canvas.width = Math.max(1, Math.round(area.w * scale)); canvas.height = Math.max(1, Math.round(area.h * scale));
       const ctx = canvas.getContext('2d', {willReadFrequently: true});
-      ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+      if (area === full) ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+      else ctx.drawImage(source, area.x, area.y, area.w, area.h, 0, 0, canvas.width, canvas.height);
+      return analyzePixels(ctx.getImageData(0, 0, canvas.width, canvas.height), frame, diagnostics === true, forCrop);
+    }
+    try {
       await new Promise(resolve => setTimeout(resolve, 0));
-      const result = analyzePixels(ctx.getImageData(0, 0, canvas.width, canvas.height), expected, diagnostics === true, forCrop);
+      let result = sample(full, expected);
+      // Cached capture controllers used the entire guide for review; only the new controller opts in.
+      if (guidedRecovery === true && forCrop && expected && ['small', 'missing_no_contour'].includes(result.rejectionCode)) {
+        result = searchGuide(sample, expected, full) || result;
+      }
       return {...result, elapsedMs: performance.now() - start};
     } catch (_) { return {...degraded(), elapsedMs: performance.now() - start}; }
     finally { canvas.width = canvas.height = 0; }

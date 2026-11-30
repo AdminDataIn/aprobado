@@ -18,6 +18,10 @@ from gestion_creditos.views.captura_documental import CAPTURE_GRANT_COOKIE
 from usuarios.models import PerfilPagador
 
 
+QUALITY_SAMPLE = {'codigo': 'small', 'lado': 'FRONTAL', 'version': 'id01f-p0-1', 'intento': '2',
+                  'fotograma_ancho': '1920', 'fotograma_alto': '1080', 'region_ancho': '540', 'region_alto': '340'}
+
+
 @override_settings(ALLOWED_HOSTS=['testserver', 'localhost', 'contratistas.localhost'])
 class CaptureGrantTest(CapturaFixture, TestCase):
     def setUp(self):
@@ -175,6 +179,57 @@ class CaptureGrantTest(CapturaFixture, TestCase):
             HTTP_X_CSRFTOKEN=self.mobile.cookies['csrftoken'].value, HTTP_REFERER='https://testserver' + self.base)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.shell(self.mobile)['Referrer-Policy'], 'same-origin')
+
+    def test_diagnostico_minimizado_solo_una_vez_por_cara(self):
+        self.assertEqual(self.canjear().status_code, 200)
+        grant = self.mobile.cookies[CAPTURE_GRANT_COOKIE].value
+        with self.assertLogs('gestion_creditos.captura_calidad', 'INFO') as logs, self.captureOnCommitCallbacks(execute=True):
+            saved = self.post('diagnostico', QUALITY_SAMPLE)
+            repeated = self.post('diagnostico', QUALITY_SAMPLE)
+            self.assertEqual((saved.status_code, repeated.status_code), (200, 200))
+            self.assertEqual(saved.json(), {'ok': True})
+            self.assertEqual(self.post('diagnostico', {**QUALITY_SAMPLE, 'lado': 'TRASERA'}).status_code, 200)
+            self.assertEqual(self.post('frontal', {'archivo': imagen_documental()}).status_code, 200)
+            self.assertEqual(self.post('diagnostico', {**QUALITY_SAMPLE, 'lado': 'TRASERA'}).status_code, 200)
+        events = list(self.sesion.eventos.filter(evento__startswith='CALIDAD_').order_by('pk'))
+        self.assertEqual([e.evento for e in events], ['CALIDAD_FRONTAL', 'CALIDAD_TRASERA'])
+        self.assertEqual(self.sesion.capturas.filter(activo=True).count(), 1)
+        self.assertEqual(len(logs.output), 2)
+        for entry, event in zip(logs.output, events):
+            self.assertIsNone(event.actor_id)
+            self.assertIn(f'evento={event.pk} producto=LIBRANZA', entry)
+            self.assertIn('codigo=small fotograma=1920x1080 region=540x340 orientacion=horizontal metodo=video', entry)
+            for private in (str(self.sesion.pk), self.token, grant, self.usuario.username):
+                self.assertNotIn(private, entry)
+
+    def test_diagnostico_rechaza_csrf_grants_invalidos_y_payload_no_admitido(self):
+        self.assertEqual(self.post('diagnostico', QUALITY_SAMPLE).status_code, 403)
+        self.assertEqual(self.canjear().status_code, 200)
+        self.assertEqual(self.post('diagnostico', QUALITY_SAMPLE, HTTP_X_CSRFTOKEN='incorrecto').status_code, 403)
+        self.assertEqual(self.post('diagnostico', QUALITY_SAMPLE, HTTP_ORIGIN='https://example.invalid').status_code, 403)
+        for changes in ({'codigo': 'no-permitido'}, {'intento': '1'}, {'version': 'unknown'},
+                        {'region_ancho': 9999}, {'archivo': imagen_documental()}):
+            with self.subTest(campo=next(iter(changes))):
+                self.assertEqual(self.post('diagnostico', {**QUALITY_SAMPLE, **changes}).status_code, 400)
+        Sesion.objects.filter(pk=self.sesion.pk).update(capture_grant_expira_en=timezone.now() - timedelta(seconds=1))
+        self.assertEqual(self.post('diagnostico', QUALITY_SAMPLE).status_code, 403)
+        self.assertFalse(self.sesion.eventos.filter(evento__startswith='CALIDAD_').exists())
+        self.assertFalse(self.sesion.capturas.exists())
+
+    def test_diagnostico_propio_no_admite_otra_cuenta_ni_otro_navegador(self):
+        self.client.force_login(self.usuario)
+        endpoint = reverse('captura:diagnostico', args=['LIBRANZA', self.sesion.pk])
+        vinculo = self.client.session.session_key
+        servicio.canjear_sesion(**self.params, token=self.token, vinculo=vinculo)
+        for user, status in ((None, 302), (self.otro, 400), (self.usuario, 400)):
+            otro = Client()
+            if user:
+                otro.force_login(user)
+            self.assertEqual(otro.post(endpoint, QUALITY_SAMPLE).status_code, status)
+        with self.assertLogs('gestion_creditos.captura_calidad', 'INFO'), self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self.client.post(endpoint, QUALITY_SAMPLE).status_code, 200)
+        self.assertEqual(self.sesion.eventos.get(evento='CALIDAD_FRONTAL').actor, self.usuario)
+        self.assertFalse(self.sesion.capturas.exists())
 
     def test_prestadores_reutiliza_grant_con_contexto(self):
         solicitud = self.solicitud()

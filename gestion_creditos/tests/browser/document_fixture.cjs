@@ -1,6 +1,34 @@
 // Synthetic geometry only: no real identity, numbers or user photographs.
 function drawDocument(canvas, scene = 'sharp') {
   const c = canvas.getContext('2d'), w = canvas.width, h = canvas.height;
+  if (scene === 'empty-video') {
+    c.fillStyle = '#000'; c.fillRect(0, 0, w, h);
+    return;
+  }
+  if (scene.startsWith('inner-')) {
+    const ratio = 85.60 / 53.98, fw = Math.min(w * .90, h * .72 * ratio), fh = fw / ratio;
+    const cw = Math.round(fw * .92), ch = Math.round(fh * .92);
+    const x = scene === 'inner-clipped' ? -cw * .09 : Math.round((w - cw) / 2), y = Math.round((h - ch) / 2);
+    c.fillStyle = '#999'; c.fillRect(0, 0, w, h);
+    if (scene !== 'inner-only') {
+      c.fillStyle = '#9e9e9e'; c.fillRect(x, y, cw, ch);
+      c.strokeStyle = '#6e6e6e'; c.lineWidth = 2; c.strokeRect(x + 1, y + 1, cw - 2, ch - 2);
+    }
+    const iw = Math.round(cw * .48), ih = Math.round(ch * .48);
+    const ix = Math.round((w - iw) / 2), iy = Math.round((h - ih) / 2);
+    c.fillStyle = '#d3cec1'; c.fillRect(ix, iy, iw, ih);
+    c.fillStyle = '#142127';
+    for (let row = 0; row < 5; row++) for (let col = 0; col < 10; col++) {
+      c.fillRect(ix + iw * (.12 + col * .078), iy + ih * (.14 + row * .16), iw * .026, ih * .044);
+    }
+    if (scene !== 'inner-only') {
+      for (let row = 0; row < 4; row++) for (let col = 0; col < 18; col++) {
+        if (col >= 3 && col < 15 && (row === 1 || row === 2)) continue;
+        c.fillRect(x + cw * (.08 + col * .047), y + ch * (.13 + row * .235), cw * .019, ch * .027);
+      }
+    }
+    return;
+  }
   c.fillStyle = scene === 'dark' ? '#050505' : scene === 'bright' ? '#ffffff'
     : scene.startsWith('low-contrast') ? '#e7e1ce' : scene === 'dark-background' ? '#202020' : '#657477';
   c.fillRect(0, 0, w, h);

@@ -136,3 +136,49 @@ test('crop source keeps padding and rejects real ambiguity and glare', async () 
   assert.ok(['bright', 'missing_low_contrast', 'missing_no_contour'].includes(cases.glare.rejectionCode));
   assert.equal(cases['cut-top'].decision, 'reject');
 });
+
+test('recuadro interno no es el documento: recupera un contorno completo o rechaza', async t => {
+  async function evaluate(source, scene, width = 1920, height = 1080, guidedRecovery = true) {
+    await page.addScriptTag({content: source});
+    return page.evaluate(async ({scene, width, height, guidedRecovery}) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = width; canvas.height = height;
+      window.drawDocumentFixture(canvas, scene);
+      const ratio = 85.60 / 53.98;
+      const w = Math.min(width * .90, height * .72 * ratio), h = w / ratio;
+      try {
+        return await DocumentCaptureQuality.analyzeSource(canvas, width, height, {diagnostics: true, guidedRecovery,
+          expected: {x: (width - w) / (2 * width), y: (height - h) / (2 * height), w: w / width, h: h / height}});
+      } finally { canvas.width = canvas.height = 0; }
+    }, {scene, width, height, guidedRecovery});
+  }
+  const source = fs.readFileSync(qualityPath, 'utf8');
+  if (baselineSource) {
+    const baseline = await evaluate(baselineSource, 'inner-card');
+    const failures = process.env.CAPTURE_ENGINE === 'webkit' ? ['small', 'missing_no_contour'] : ['small'];
+    assert.ok(failures.includes(baseline.rejectionCode), baseline.rejectionCode);
+    if (baseline.rejectionCode === 'small') assert.ok(baseline.diagnostics.occupancy < .30);
+    t.diagnostic(`base: ${baseline.rejectionCode}; occupancy ${baseline.diagnostics.occupancy ?? 'no contour'}`);
+  }
+  const cachedController = await evaluate(source, 'inner-card', 1920, 1080, false);
+  assert.equal(cachedController.decision, 'reject');
+  assert.equal('region' in cachedController, false);
+  const recovered = await evaluate(source, 'inner-card');
+  assert.equal(recovered.decision, 'review');
+  assert.deepEqual(recovered.reasons, ['guided']);
+  assert.ok(recovered.diagnostics.occupancy > .80);
+  assert.ok(recovered.document.w * 1920 > 1100 && recovered.document.h * 1080 > 690);
+  assert.ok(recovered.region.w > recovered.document.w && recovered.region.w < .70);
+  assert.ok(recovered.region.x > .15 && recovered.region.x + recovered.region.w < .85);
+  t.diagnostic(`candidate: verified guide contour; occupancy ${Math.round(recovered.diagnostics.occupancy * 100)}%`);
+  for (const scene of ['inner-only', 'inner-clipped', 'small', 'cut-top', 'glare', 'empty-video']) {
+    const negative = await evaluate(source, scene);
+    assert.equal(negative.decision, 'reject', scene);
+    assert.equal('region' in negative, false, scene);
+    if (scene === 'empty-video') assert.equal(negative.rejectionCode, 'empty');
+  }
+  for (const [w, h] of [[720, 1280], [1280, 720]]) {
+    const normal = await evaluate(source, 'sharp', w, h);
+    assert.equal(normal.decision, 'pass');
+  }
+});

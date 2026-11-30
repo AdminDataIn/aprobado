@@ -22,7 +22,8 @@ const drawDocument = require('./document_fixture.cjs');
   try {
     await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve));
     const origin = 'https://127.0.0.1:' + proxy.address().port;
-    browser = await chromium.launch({channel: 'chromium', headless: true, args: ['--use-fake-device-for-media-stream']});
+    browser = await chromium.launch({channel: process.env.CAPTURE_BROWSER_CHANNEL || 'chromium', headless: true,
+      args: ['--use-fake-device-for-media-stream']});
     const pc = await browser.newContext({ignoreHTTPSErrors: true});
     const mobile = await browser.newContext({ignoreHTTPSErrors: true, permissions: ['camera'],
       viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true});

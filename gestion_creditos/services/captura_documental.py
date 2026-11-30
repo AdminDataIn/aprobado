@@ -1,4 +1,5 @@
 import hashlib
+import logging
 import secrets
 from datetime import timedelta
 from functools import wraps
@@ -18,6 +19,13 @@ from gestion_creditos.models import (
     EventoCapturaDocumental as Evento, calcular_hash_archivo, validar_archivo_documento_empresa,
 )
 
+quality_log = logging.getLogger('gestion_creditos.captura_calidad')
+QUALITY_CODES = frozenset({
+    'dark', 'empty', 'bright', 'blur', 'missing', 'missing_no_contour',
+    'missing_low_contrast', 'missing_texture', 'small', 'framing', 'ambiguous',
+    'unavailable', 'resolution', 'camera_resolution',
+})
+QUALITY_VERSIONS = frozenset({'id01f-p0-1'})
 
 def _hash(valor):
     return hashlib.sha256(valor.encode()).hexdigest()
@@ -364,6 +372,42 @@ def operar_capture_grant(*, sesion_id, producto, grant, accion, solicitud_id=Non
         elif accion != 'estado':
             raise PermissionDenied('Operacion no permitida.')
         return _datos_estado(sesion)
+
+
+@sensitive_variables()
+@transaction.atomic
+def registrar_diagnostico(*, sesion_id, producto, datos, solicitud_id=None, actor=None, vinculo=None, grant=None):
+    if actor is None:
+        sesion = _autorizar_grant(sesion_id=sesion_id, producto=producto, grant=grant, solicitud_id=solicitud_id)
+    else:
+        sesion = _obtener(sesion_id, actor, producto, solicitud_id)
+        _vigente(sesion)
+        _vinculo(sesion, vinculo)
+    if sesion.estado != Sesion.Estado.CANJEADA:
+        raise ValidationError('Diagnostico no disponible.')
+    lado, codigo, version = (datos.get(k) for k in ('lado', 'codigo', 'version'))
+    if lado not in Captura.Lado.values or codigo not in QUALITY_CODES or version not in QUALITY_VERSIONS:
+        raise ValidationError('Diagnostico invalido.')
+    valores = [datos.get(k, '') for k in ('intento', 'fotograma_ancho', 'fotograma_alto', 'region_ancho', 'region_alto')]
+    if any(not v.isascii() or not v.isdecimal() or len(v) > 5 for v in valores):
+        raise ValidationError('Diagnostico invalido.')
+    intento, ancho, alto, region_ancho, region_alto = map(int, valores)
+    if (intento != 2 or not (0 < ancho * alto <= 20000000) or region_ancho > ancho
+            or region_alto > alto or bool(region_ancho) != bool(region_alto)):
+        raise ValidationError('Diagnostico invalido.')
+    evento = f'CALIDAD_{lado}'
+    # Authorization locks the session, so simultaneous clients cannot duplicate its sample.
+    aceptadas = set(sesion.capturas.filter(activo=True, purgado_en__isnull=True).values_list('lado', flat=True))
+    pendiente = Captura.Lado.TRASERA if Captura.Lado.FRONTAL in aceptadas else Captura.Lado.FRONTAL
+    if lado != pendiente or lado in aceptadas or sesion.eventos.filter(evento=evento).exists():
+        return
+    registro = Evento.objects.create(sesion=sesion, actor=actor, evento=evento)
+    orientacion = 'horizontal' if ancho >= alto else 'vertical'
+    transaction.on_commit(lambda: quality_log.info(
+        'CAPTURA_CALIDAD evento=%s producto=%s lado=%s codigo=%s fotograma=%sx%s region=%sx%s '
+        'orientacion=%s metodo=video version=%s intento=%s',
+        registro.pk, producto, lado, codigo, ancho, alto, region_ancho, region_alto, orientacion, version, intento,
+    ))
 
 
 def obtener_documentos_finalizados(*, sesion_id, actor, producto, solicitud_id=None):

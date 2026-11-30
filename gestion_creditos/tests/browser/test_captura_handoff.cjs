@@ -1,6 +1,6 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright');
+const { chromium, webkit } = require('playwright');
 const jsQR = require('jsqr');
 const http = require('node:http');
 const fs = require('node:fs');
@@ -57,8 +57,9 @@ before(async () => {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   origin = 'http://127.0.0.1:' + server.address().port;
-  browser = await chromium.launch({channel: process.env.CAPTURE_BROWSER_CHANNEL || 'chromium', headless: true,
-    args: ['--use-fake-device-for-media-stream']});
+  browser = process.env.CAPTURE_ENGINE === 'webkit' ? await webkit.launch({headless: true})
+    : await chromium.launch({channel: process.env.CAPTURE_BROWSER_CHANNEL || 'chromium', headless: true,
+      args: ['--use-fake-device-for-media-stream']});
 });
 after(async () => {
   if (browser) await browser.close();
@@ -362,15 +363,17 @@ for (const width of [320, 768]) {
 
 async function cameraSetup(t, opts = {}) {
   const context = await browser.newContext({viewport: {width: opts.width || 390, height: opts.height || 844},
-    permissions: ['camera'], ...(opts.touch ? {isMobile: true, hasTouch: true} : {}),
+    ...(process.env.CAPTURE_ENGINE === 'webkit' ? {} : {permissions: ['camera']}),
+    ...(opts.touch ? {isMobile: true, hasTouch: true, deviceScaleFactor: 3} : {}),
     ...(opts.android ? {userAgent: 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36'} : {})});
   t.after(() => context.close());
   const page = await context.newPage(), requests = [], errors = [], logs = [];
   await page.addInitScript({content: `window.drawDocumentFixture = ${drawDocument.toString()};`});
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => logs.push(message.text()));
-  await page.addInitScript(({failure, delayed, nativeAvailable, caps, constraintFailure, portrait, qualityScene, lowResolution}) => {
-    window.cameraStats = {calls: [], tracks: [], stops: 0, constraints: [], encodes: [], nativeCalls: 0};
+  await page.addInitScript(({failure, delayed, nativeAvailable, caps, constraintFailure, portrait, qualityScene, lowResolution,
+    cameraWidth, cameraHeight}) => {
+    window.cameraStats = {calls: [], tracks: [], stops: 0, constraints: [], encodes: [], nativeCalls: 0, scene: qualityScene};
     document.addEventListener('DOMContentLoaded', () => {
       // Existing camera tests isolate acquisition; quality tests below run the real checker.
       if (!qualityScene) window.DocumentCaptureQuality = {analyzeSource: async (_, w, h, {expected}) =>
@@ -402,10 +405,11 @@ async function cameraSetup(t, opts = {}) {
       try {
         if (portrait || qualityScene) {
           const canvas = document.createElement('canvas');
-          canvas.width = lowResolution ? 360 : 1080; canvas.height = lowResolution ? 640 : 1920;
+          canvas.width = cameraWidth || (lowResolution ? 360 : 1080);
+          canvas.height = cameraHeight || (lowResolution ? 640 : 1920);
           const ctx = canvas.getContext('2d');
           window.syntheticTimer = setInterval(() => {
-            if (qualityScene) { window.drawDocumentFixture(canvas, qualityScene); return; }
+            if (qualityScene) { window.drawDocumentFixture(canvas, cameraStats.scene); return; }
             ctx.fillStyle = '#667578'; ctx.fillRect(0, 0, canvas.width, canvas.height);
             ctx.fillStyle = '#fff'; ctx.fillRect(100, 650, 880, 555);
             ctx.fillStyle = '#147e85'; ctx.fillRect(160, 720, 200, 250);
@@ -509,7 +513,7 @@ function assertFrame({frame: f, visible: v}) {
   assert.ok(Math.abs(f.width - Math.min(v.width * .90, v.height * .72 * (85.60 / 53.98))) < 1);
 }
 test('visor dedicado y marco dentro del video real; rotacion y stream vertical', async t => {
-  const ui = await cameraSetup(t); await ui.openCamera();
+  const ui = await cameraSetup(t, {portrait: process.env.CAPTURE_ENGINE === 'webkit'}); await ui.openCamera();
   assert.equal(await ui.page.locator('.camera-immersive').count(), 1);
   assert.equal(await ui.page.locator('.camera-intro').isVisible(), false);
   assertFrame(await frameGeometry(ui.page));
@@ -635,7 +639,7 @@ for (const viewport of [{width: 390, height: 844}, {width: 360, height: 640}]) {
 }
 test('cache busting consistente entre handoff y camara', () => {
   for (const content of [html, cameraHTML]) {
-    assert.match(content, /captura_documental\.js\?v=id01f-1/);
+    assert.match(content, /captura_documental\.js\?v=id01f-p0-1/);
     assert.match(content, /captura_documental\.css\?v=p04a-1/);
   }
   assert.match(html, /qrcode-generator-1\.4\.4\.js/);
@@ -702,16 +706,82 @@ for (const qualityScene of ['low-contrast', 'rotated', 'outside']) {
     });
 }
 
-test('quality gate falla tecnicamente: revision manual explicita y sin bloqueo total', async t => {
+test('quality gate falla tecnicamente: no confirma un recorte sin verificar; Repetir recupera', async t => {
   const ui = await cameraSetup(t, {qualityScene: 'sharp'}); await ui.openCamera();
-  await ui.page.evaluate(() => { window.jsfeat = undefined; });
+  await ui.page.evaluate(() => { window.testJsfeat = window.jsfeat; window.jsfeat = undefined; });
   await ui.photo();
   assert.equal(await ui.page.locator('[data-usar-foto]').isEnabled(), false);
-  assert.equal(await ui.page.locator('[data-manual-review]').isVisible(), true);
-  assert.equal(await ui.page.locator('[data-camera-preview]').evaluate(img => img.naturalWidth < 1080 && img.naturalHeight < 1920), true);
-  await ui.page.locator('[data-confirm-quality]').check();
+  assert.equal(await ui.page.locator('[data-manual-review]').isVisible(), false);
+  assert.equal(await ui.page.locator('[data-camera-preview]').isVisible(), false);
+  assert.match(await ui.page.locator('[data-capture-status]').textContent(), /No pudimos comprobar el recorte/);
+  assert.equal(await ui.page.evaluate(() => cameraStats.encodes.length), 0);
+  await ui.page.evaluate(() => { window.jsfeat = window.testJsfeat; });
+  await ui.page.locator('[data-repetir]').click(); await ui.waitStep('live');
+  await ui.photo();
   await ui.accept(); await ui.waitStep('ready');
+  assert.deepEqual(ui.requests.filter(r => r.method === 'POST').map(r => r.name), ['canjear', 'FRONTAL']);
   assert.deepEqual(ui.errors, []);
+});
+
+for (const prestadores of [false, true]) {
+  test('P0 iPhone viewport: recorte por guia, reintento y ambas caras, ' + (prestadores ? 'Prestadores' : 'Libranza'), async t => {
+    const ui = await cameraSetup(t, {grant: true, prestadores, qualityScene: 'inner-card',
+      touch: true, width: 320, height: 670, cameraWidth: 1920, cameraHeight: 1080});
+    await ui.openCamera(); await ui.photo();
+    assert.equal(await ui.page.locator('[data-usar-foto]').isEnabled(), false);
+    assert.equal(await ui.page.locator('[data-manual-review]').isVisible(), true);
+    await ui.page.locator('[data-camera-preview]').evaluate(img => img.decode());
+    const preview = await ui.page.locator('[data-camera-preview]').evaluate(async img => ({
+      width: img.naturalWidth, height: img.naturalHeight,
+      bytes: Array.from(new Uint8Array(await (await fetch(img.src)).arrayBuffer())),
+    }));
+    assert.ok(preview.width > 1100 && preview.width < 1310 && preview.height > 690 && preview.height < 850);
+    assert.equal(ui.requests.filter(r => r.name === 'frontal').length, 0);
+    await ui.page.locator('[data-confirm-quality]').check();
+    await ui.accept(); await ui.waitStep('ready');
+    const bytes = Buffer.from(preview.bytes), upload = ui.requests.find(r => r.name === 'frontal').body;
+    assert.equal(bytes.includes(Buffer.from('Exif\0\0')), false);
+    assert.equal(upload.includes(bytes), true);
+    assert.match(await ui.page.locator('[data-camera-step]').textContent(), /Posterior/);
+    await ui.page.evaluate(() => { cameraStats.scene = 'inner-only'; });
+    await ui.openCamera(); await ui.photo();
+    assert.ok(['small', 'missing_no_contour'].includes(await ui.page.evaluate(() => cameraStats.quality.rejectionCode)));
+    for (let i = 0; i < 2; i++) {
+      await ui.page.locator('[data-repetir]').click(); await ui.waitStep('live'); await ui.photo();
+      assert.equal(await ui.page.locator('[data-usar-foto]').isEnabled(), false);
+    }
+    const diagnostics = ui.requests.filter(r => r.name === 'diagnostico');
+    assert.equal(diagnostics.length, 1);
+    const evidence = diagnostics[0].body.toString();
+    for (const value of ['codigo', 'TRASERA', 'id01f-p0-1', 'fotograma_ancho', '1920', '1080', 'region_ancho']) assert.ok(evidence.includes(value));
+    assert.ok(!evidence.includes(token) && !evidence.includes('name="archivo"'));
+    assert.deepEqual(ui.state.lados, ['FRONTAL']);
+    await ui.page.evaluate(() => { cameraStats.scene = 'sharp'; });
+    await ui.page.locator('[data-repetir]').click(); await ui.waitStep('live'); await ui.photo();
+    assert.equal(await ui.page.locator('[data-usar-foto]').isEnabled(), true);
+    await ui.accept(); await ui.waitStep('finish');
+    await ui.page.locator('[data-finalizar]').click(); await ui.waitStep('done');
+    assert.deepEqual(ui.requests.filter(r => r.method === 'POST').map(r => r.name),
+      ['canjear', 'frontal', 'diagnostico', 'trasera', 'finalizar']);
+    assert.deepEqual(ui.errors, []);
+    await ui.stopped();
+  });
+}
+
+test('P0 fotograma negro sin preview, diagnostico seguro y recaptura tras desconexion', async t => {
+  const ui = await cameraSetup(t, {qualityScene: 'empty-video', touch: true, width: 320, height: 670});
+  await ui.openCamera(); await ui.photo();
+  assert.match(await ui.page.locator('[data-capture-status]').textContent(), /no entreg.*imagen visible/);
+  assert.equal(await ui.page.locator('[data-camera-preview]').isVisible(), false);
+  assert.equal(await ui.page.locator('[data-usar-foto]').isEnabled(), false);
+  assert.equal(await ui.page.evaluate(() => cameraStats.encodes.length), 0);
+  await ui.page.locator('[data-repetir]').click(); await ui.waitStep('live');
+  await ui.page.evaluate(() => cameraStats.tracks.at(-1).dispatchEvent(new Event('ended')));
+  await ui.waitStep('ready'); await ui.stopped();
+  assert.match(await ui.page.locator('[data-capture-status]').textContent(), /desconect/);
+  await ui.page.evaluate(() => { cameraStats.scene = 'sharp'; });
+  await ui.openCamera(); await ui.photo(); await ui.accept(); await ui.waitStep('ready');
+  assert.deepEqual(ui.requests.filter(r => r.method === 'POST').map(r => r.name), ['canjear', 'FRONTAL']);
 });
 for (const prestadores of [false, true]) {
   test('guias por cara y confirmacion centrada con quality real ' + prestadores, async t => {

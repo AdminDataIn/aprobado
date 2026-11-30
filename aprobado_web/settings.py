@@ -391,6 +391,10 @@ LOGGING = deepcopy(DEFAULT_LOGGING)
 LOGGING['filters']['token_pagare'] = {'()': 'gestion_creditos.document_logging.OcultarTokenPagare'}
 for logger_name in ('django.request', 'django.server', 'zapsign'):
     LOGGING['loggers'].setdefault(logger_name, {}).setdefault('filters', []).append('token_pagare')
+LOGGING['handlers']['captura_calidad'] = {'class': 'logging.StreamHandler'}
+LOGGING['loggers']['gestion_creditos.captura_calidad'] = {
+    'handlers': ['captura_calidad'], 'level': 'INFO', 'propagate': False,
+}
 PRIVATE_DOCUMENTS_ROOT = os.environ.get(
     'PRIVATE_DOCUMENTS_ROOT',
     os.path.join(BASE_DIR, 'private_documents'),
