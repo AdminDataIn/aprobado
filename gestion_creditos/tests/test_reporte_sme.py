@@ -270,7 +270,7 @@ class CierreCarteraSMETest(CierreSMEFixture, TransactionTestCase):
         self.client.force_login(self.otro_staff)
         self.assertEqual(self.client.get(url).status_code, 403)
         self.client.force_login(self.operador)
-        self.assertContains(self.client.get(url), 'Remisión oficial bloqueada')
+        self.assertContains(self.client.get(url), 'Archivo oficial pendiente de validación')
         for _ in range(2):
             r = self.client.post(url, {'corte': CORTE.isoformat(), 'producto': 'LIBRANZA'})
             self.assertEqual(r.status_code, 302)

@@ -65,6 +65,10 @@ _FALLBACK = ('Fuente acreditada del cierre', 'Trazabilidad de la causa indicada'
              'Revisar el cierre; no imputar una diferencia no acreditada.')
 
 
+def soporte_excepcion(codigo):
+    return _EVIDENCIA.get(codigo, _FALLBACK)[1]
+
+
 def filas_sinteticas():
     # The cases match the prior local Facilidat test; no customer data or relative dates.
     casos = (

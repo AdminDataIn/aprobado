@@ -1,5 +1,41 @@
 # Facilidat SME | Preparación administrativa
 
+## Dashboard mensual | candidato sobre 1847a639
+
+**Descarga administrativa de Libranza** permite seleccionar desde 2026-06 hasta el mes
+actual de Bogotá. Junio–octubre de 2026 reutilizan los cierres acreditados, sin repetir
+consultas ni OCR. Los enlaces de edición preservan siempre los ocho Excel originales.
+Noviembre tiene una edición de las 20:14:58 del 30/11 que sigue etiquetada preliminar,
+incluso cuando ya sea posible generar su cierre final. Para meses nuevos, el Core
+reconstruye el corte con sus asientos fechados; no sustituye S/T por capital del plan.
+Generar guarda únicamente un snapshot administrativo. No hay migraciones ni envío.
+
+Antes de publicar (no realizado), provisionar **fuera del repositorio, MEDIA y STATIC**:
+
+| Ajuste | Contenido en custodia privada de solo lectura para el proceso web |
+|---|---|
+| `SME_ARCHIVO_PRIVADO` | Directorio con los ocho Excel homologados, `Recibo_archivos.json` y `Fuente_core_solo_lectura.json` originales. El recibo y la instantánea están anclados por SHA-256; se verifica cada Excel antes de servirlo. No publicar el directorio en Nginx ni en almacenamiento público. |
+| `SME_PLANTILLA_PRIVADA` | Ruta absoluta del XLS original del suscriptor 287922. Se sirve solo con la huella acreditada. No convertirlo ni incluirlo en Git. |
+
+Los GET y POST requieren sesión de staff con `operar_cierre_cartera_sme`; el pagador
+queda excluido. Solo el POST con CSRF guarda un nuevo cierre. Para una excepción de
+una edición final, corregir el soporte por su mecanismo autorizado y pulsar **Revalidar
+obligación**. Solo se vuelve a consultar ese ID: si persiste la causa, no hay revisión;
+si el Core la resuelve, el dashboard conserva el snapshot anterior y crea uno nuevo con
+la huella de origen, obligación, operador y fecha. Dos revisiones concurrentes no bifurcan
+el cierre: volver a la última versión para el siguiente caso. Ninguna revalidación concede
+consentimiento, autoriza un negativo ni modifica el histórico financiero.
+
+**Archivo oficial Facilidat** es independiente: el ZIP de ensayo incluye una copia exacta
+del BIFF8, tres filas ficticias y un asistente Windows para escribir y releer exclusivamente
+Hoja1!A5:AJ7. Los botones de validación y generación son responsabilidad de la herramienta
+nativa en un puesto autorizado. No se invocan macros en Django ni se modifica la seguridad
+de Office. No guardar si Excel advierte pérdida de ActiveX. Ni el XLS en blanco, ni el ZIP
+de ensayo, ni la matriz administrativa son un plano válido. El gate oficial sigue en 409.
+Para junio–noviembre los impedimentos son población, autorización/reclamos, parámetros
+asignados y campos según la hoja Pendientes; octubre además documenta 41 tipos, 10 AC y
+S/T no acreditados en las 59 positivas. Sin salida nativa validada no existe archivo oficial.
+
 **Corte de referencia:** 31/10/2026, hora de Bogotá.
 **Fin del procedimiento:** preparar y verificar localmente. **No remitir**,
 no entrar al portal para cargar archivos y no aceptar términos en nombre de

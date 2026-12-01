@@ -385,6 +385,8 @@ if WHITENOISE_AVAILABLE:
 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = os.environ.get('MEDIA_ROOT', os.path.join(BASE_DIR, 'media'))
+SME_ARCHIVO_PRIVADO = os.environ.get('SME_ARCHIVO_PRIVADO', '')
+SME_PLANTILLA_PRIVADA = os.environ.get('SME_PLANTILLA_PRIVADA', '')
 # Activar solo despues de configurar el location internal documentado en ID-00.
 PROTECTED_LEGACY_X_ACCEL = os.environ.get('PROTECTED_LEGACY_X_ACCEL', 'False').lower() == 'true'
 LOGGING = deepcopy(DEFAULT_LOGGING)

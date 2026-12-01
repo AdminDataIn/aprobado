@@ -24,11 +24,16 @@ const { chromium } = require('playwright');
     const page = await context.newPage();
     page.setDefaultTimeout(10000);
     await page.goto(url);
+    assert.equal(await page.getByLabel('Período mensual').getAttribute('min'), '2026-06');
+    assert.equal(await page.getByRole('link', {name: '2026-11 preliminar'}).count(), 1);
+    await page.getByText('Pendientes de validación y plantilla original').click();
+    assert.equal(await page.getByRole('link', {name: 'Ensayo nativo sin titulares (.zip)'}).count(), 1);
+    await page.getByText('Pendientes de validación y plantilla original').click();
     assert.equal(await page.locator('input[type=date]').inputValue(), '2026-10-31');
     await page.getByLabel('Producto').selectOption('LIBRANZA');
     await page.getByRole('button', { name: 'Previsualizar corte' }).click();
     await page.getByRole('heading', { name: 'Corte 31/10/2026' }).waitFor();
-    assert.match(await page.getByRole('status').innerText(), /Remisi.n oficial bloqueada/);
+    assert.match(await page.getByRole('status').innerText(), /Archivo oficial pendiente de validaci.n/);
     for (const label of [/Pendientes de conciliaci.n/, /No habilitadas/, /Al d.a entre conciliadas/]) {
       assert.equal(await page.getByText(label).count(), 1);
     }

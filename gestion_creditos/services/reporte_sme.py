@@ -348,8 +348,13 @@ def _resumen(filas):
     }
 
 
-def construir_cierre(corte, producto='', *, ids_revision=None):
-    validar_parametros(corte, producto)
+def construir_cierre(corte, producto='', *, ids_revision=None, preliminar=False):
+    instante = datetime.now(ZONA)
+    if preliminar:
+        if corte != instante.date() or producto != 'LIBRANZA':
+            raise ValueError('PRELIMINAR_SOLO_HOY_LIBRANZA')
+    else:
+        validar_parametros(corte, producto)
     filas, excluidas = [], 0
     prueba_ids = set(getattr(settings, 'SME_CREDITOS_DE_PRUEBA_ACREDITADOS', ()))
     limite = fin_exclusivo(corte)
@@ -361,7 +366,16 @@ def construir_cierre(corte, producto='', *, ids_revision=None):
             if credito.sme_prueba or credito.pk in prueba_ids:
                 excluidas += 1
                 continue
-            historial = [e for e in credito.sme_estados if e.fecha < limite]
+            historial = [e for e in credito.sme_estados if e.fecha < limite
+                         and (not preliminar or e.fecha <= instante)]
+            if preliminar and credito.fecha_desembolso and credito.fecha_desembolso > instante:
+                continue
+            if not credito.fecha_desembolso and not (
+                any(e.estado_nuevo in ESTADOS_OPERATIVOS for e in historial) or
+                any(p.estado == 'EXITOSO' and p.fecha_aplicacion < limite and
+                    (not preliminar or p.fecha_aplicacion <= instante) for p in credito.sme_pagos)
+            ) and (preliminar or ids_revision is not None):
+                continue
             desembolso = _desembolso_acreditado(credito, historial)
             fila = {'credito_id_interno': credito.pk, 'numero_obligacion_interno': credito.numero_credito,
                     'producto': _producto(credito),
@@ -369,6 +383,8 @@ def construir_cierre(corte, producto='', *, ids_revision=None):
                     'fecha_desembolso_registrada': (credito.fecha_desembolso.astimezone(ZONA).date()
                                                     if credito.fecha_desembolso else None)}
             try:
+                if preliminar and any(instante < p.fecha_aplicacion < limite for p in credito.sme_pagos):
+                    raise FuenteIncompleta('MOVIMIENTO_POSTERIOR_A_INSTANTANEA')
                 fila.update(_conciliar(credito, corte, historial, desembolso))
             except FuenteIncompleta as exc:
                 fila.update(categoria='NO_CONCILIADA', incidencia_financiera=str(exc),
@@ -377,6 +393,7 @@ def construir_cierre(corte, producto='', *, ids_revision=None):
                 fila['impedimentos_reporte'] = motivos_reporte(fila)
             filas.append(fila)
     return {
+        'preliminar': preliminar, 'instantanea': instante.isoformat(),
         'version': VERSION_CIERRE, 'corte': corte, 'zona': ZONA.key, 'producto': producto,
         'tipo': 'CONCILIACION_INTERNA_NO_REMITIR', 'total': _resumen(filas),
         'por_producto': {p: _resumen([r for r in filas if r['producto'] == p])
