@@ -94,6 +94,32 @@ class IntegridadFixture:
 
 
 class IntegridadOriginacionAnulacionTests(IntegridadFixture, TestCase):
+    def test_cabecera_libranza_solo_lectura_incluso_operador_universal(self):
+        from django.contrib import admin
+        from types import SimpleNamespace
+        ma = admin.site._registry[Credito]
+        self.actor.is_superuser = True
+        self.actor.save(update_fields=['is_superuser'])
+        req = RequestFactory().get('/')
+        req.user = self.actor
+        with self.settings(BREB_OPERADOR_UNIVERSAL_ID=str(self.actor.pk), BREB_PERMITIR_MISMO_OPERADOR=True):
+            for estado in (Credito.EstadoCredito.EN_REVISION, Credito.EstadoCredito.ACTIVO):
+                self.credito.estado = estado
+                self.assertFalse({'estado','saldo_pendiente','capital_pendiente','fecha_desembolso'}
+                                 & set(ma.get_form(req,self.credito).base_fields))
+            with self.assertNumQueries(0):
+                ma.save_model(req,self.credito,SimpleNamespace(changed_data=[]),True)
+            PerfilPagador.objects.create(usuario=self.actor,empresa=self.empresa)
+            self.assertFalse(ma.has_change_permission(req,self.credito))
+            self.assertFalse(ma.has_view_permission(req,self.credito))
+            self.assertFalse(ma.has_add_permission(req))
+            self.assertFalse(ma.has_delete_permission(req,self.credito))
+            self.client.force_login(self.actor)
+            self.assertEqual(self.client.get(reverse('admin:gestion_creditos_credito_change',
+                                                     args=[self.credito.pk])).status_code, 403)
+            with self.assertRaises(PermissionDenied):
+                self.desembolsar()
+
     def test_postfirma_conserva_toda_evidencia_y_reintento(self):
         pagare = Pagare.objects.values().get(pk=self.pagare.pk)
         webhook = ZapSignWebhookLog.objects.values().get(pk=self.webhook.pk)
@@ -300,7 +326,7 @@ class IntegridadOriginacionAnulacionTests(IntegridadFixture, TestCase):
 
 @skipUnless(connection.vendor == 'postgresql', 'Requiere PostgreSQL real en VPS de pruebas.')
 class AnulacionDesembolsoConcurrenciaTests(IntegridadFixture, TransactionTestCase):
-    def competir(self, ganador):
+    def competir(self, ganador, perdedor=None):
         bloqueado, intento = Event(), Event()
         resultados, errores = Queue(), Queue()
 
@@ -331,7 +357,7 @@ class AnulacionDesembolsoConcurrenciaTests(IntegridadFixture, TransactionTestCas
             finally:
                 connection.close()
 
-        perdedor = 'desembolsar' if ganador == 'anular' else 'anular'
+        perdedor = perdedor or ('desembolsar' if ganador == 'anular' else 'anular')
         hilos = [Thread(target=ejecutar, args=(ganador, True)), Thread(target=ejecutar, args=(perdedor, False))]
         with patch('gestion_creditos.email_service.enviar_notificacion_cambio_estado'):
             for hilo in hilos:
@@ -352,3 +378,6 @@ class AnulacionDesembolsoConcurrenciaTests(IntegridadFixture, TransactionTestCas
 
     def test_desembolso_gana(self):
         self.competir('desembolsar')
+
+    def test_dos_confirmaciones_un_solo_desembolso(self):
+        self.competir('desembolsar', 'desembolsar')

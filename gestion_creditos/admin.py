@@ -144,6 +144,20 @@ class CreditoAdmin(admin.ModelAdmin):
     action_form = AnulacionCreditoActionForm
     inlines = [] #! Inlines se determinan dinámicamente
 
+    def has_change_permission(self, request, obj=None):
+        if hasattr(request.user, 'perfil_pagador'):
+            return False
+        return super().has_change_permission(request, obj)
+
+    def has_view_permission(self, request, obj=None):
+        return not hasattr(request.user, 'perfil_pagador') and super().has_view_permission(request, obj)
+
+    def has_add_permission(self, request):
+        return not hasattr(request.user, 'perfil_pagador') and super().has_add_permission(request)
+
+    def has_delete_permission(self, request, obj=None):
+        return not hasattr(request.user, 'perfil_pagador') and super().has_delete_permission(request, obj)
+
     @admin.action(description='Anular por error de datos', permissions=['change'])
     def anular_por_error_datos(self, request, queryset):
         anulados = 0
@@ -184,6 +198,8 @@ class CreditoAdmin(admin.ModelAdmin):
             self.message_user(request, error, level=messages.ERROR)
 
     def get_readonly_fields(self, request, obj=None):
+        if obj and obj.linea == Credito.LineaCredito.LIBRANZA:
+            return tuple(f.name for f in Credito._meta.concrete_fields)
         # Inicia con los campos de solo lectura definidos en la clase
         readonly_fields = list(super().get_readonly_fields(request, obj))
         # Si el objeto existe y su estado es ACTIVO, aÃ±ade 'estado' a la lista
@@ -214,6 +230,11 @@ class CreditoAdmin(admin.ModelAdmin):
         """
         Lógica de negocio al aprobar un crédito de emprendimiento.
         """
+        if obj.linea == Credito.LineaCredito.LIBRANZA:
+            if not change or form.changed_data:
+                raise PermissionDenied('La cabecera de Libranza solo se modifica por los servicios del Core.')
+            # An inline edit must not write a stale financial snapshot back to the parent.
+            return
         #! Guardar el objeto principal (Credito) primero
         super().save_model(request, obj, form, change)
 
