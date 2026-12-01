@@ -1,0 +1,9 @@
+{% load static %}<!doctype html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Preparación SME | Aprobado</title>
+<link rel="stylesheet" href="{% static 'creditos/css/base_styles.css' %}">
+<style>main{max-width:76rem;margin:auto;padding:1rem;color:#182932}section{margin:1rem 0;border-top:1px solid #c8cfd1}
+nav a,button{margin-right:.8rem}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.55rem;border-bottom:1px solid #ddd}
+.scroll{overflow:auto}label{display:inline-block}input{max-width:100%}small{overflow-wrap:anywhere}</style></head>
+<body><main><nav><a href="{% url 'gestion:cartera_sme_detalle' cierre.pk %}">Dashboard SME</a>
+<a href="{% url 'gestion:sme_trabajo' cierre.pk 'bandeja' %}">Bandeja de excepciones</a></nav>
+{% block contenido %}{% endblock %}</main></body></html>

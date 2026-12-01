@@ -1,0 +1,13 @@
+{% extends 'sme_operaciones/base.html' %}{% block contenido %}
+<h1>Obligación {{ fila.numero }}</h1><p>{{ cierre.corte|date:"Y-m-d" }} · {{ fila.categoria }} ·
+{% if fila.elegible %}Preparada para validación{% else %}NO REMITIR{% endif %}</p>
+<p>Campos pendientes: {{ fila.faltantes|join:", " }}</p><p>{{ fila.motivos|join:" " }}</p>
+<section><h2>Capital y giro</h2><p>Aprobado: {{ fuente.monto_aprobado|default_if_none:"Sin dato" }} · Financiado: {{ fuente.capital_financiado|default_if_none:"Sin dato" }} · Capital interno pendiente: {{ fuente.capital_pendiente|default_if_none:"Sin dato" }}</p>
+<p>Giro neto (S): {{ fila.celdas.S|default:"Sin conciliar" }} · Principal neto pendiente (T): {{ fila.celdas.T|default:"Sin conciliar" }}</p>
+{% for g in giros %}<p>Movimiento #{{ g.pk }} · {{ g.fecha_valor|date:"Y-m-d" }} · {{ g.neto }} COP</p>{% endfor %}</section>
+<section><h2>Conciliación por campo</h2><nav>{% for g in grupos %}<a href="?grupo={{ g }}">{{ g }}</a>{% endfor %}</nav>
+{% if grupo == 'Cartera' %}<p>Recalculos de plan registrados hasta el corte: {% for e in eventos %}#{{ e.pk }} ({{ e.tipo_abono }}) {% empty %}ninguno{% endfor %}. No equivalen por sí solos a una situación K.</p>{% endif %}
+<form method="post" enctype="multipart/form-data">{% csrf_token %}<input type="hidden" name="grupo" value="{{ grupo }}">
+{{ form.as_p }}<button>Registrar conciliación y revalidar</button></form></section>
+<section><h2>Evidencia registrada</h2>{% for s in soportes %}<p>{{ s.fecha }} · {{ s.grupo }} · {{ s.referencia }} · Operador #{{ s.operador_id }}</p>{% empty %}<p>Sin soportes de campo.</p>{% endfor %}</section>
+{% endblock %}

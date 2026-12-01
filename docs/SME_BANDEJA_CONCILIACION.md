@@ -1,0 +1,32 @@
+# SME: trabajo por obligación y primera entrega
+
+Candidato administrativo local sobre el dashboard b1e88c52. No transmite, no ejecuta Office y no escribe en cartera. La nueva migración inicial de `sme_operaciones` se mantiene fuera de la cadena de migraciones BRE-B. No asigna permisos a usuarios.
+
+## Operación
+
+1. En Cartera DataCrédito SME, generar o abrir un cierre **Libranza**. Las seis ediciones archivadas siguen siendo descargas inmutables. Los meses posteriores se preparan con el servicio existente del Core.
+2. **Descargar reporte administrativo conciliado** incluye el inventario; **Preparar primera entrega** selecciona exclusivamente las positivas acreditadas. Ambos Excel llevan NO REMITIR. La selección positiva no equivale a una población completa ni a autorización.
+3. En **Resolver excepciones**, abrir el número de obligación. Ver columnas ausentes, incidencias financieras, novedades posteriores, consentimiento y capital. Seleccionar el grupo, cotejar el soporte y registrar su referencia privada. Se calcula SHA-256 del archivo recibido y se conserva el resultado con operador y fecha; el original debe permanecer en la custodia indicada (no se publica ni almacena otra copia permanente en Django). Un cotejo de grupo puede resolver varias columnas. Se conservan las revisiones previas. Las contradicciones entre fuentes no se silencian.
+4. Importar CSV UTF-8 con cabecera exacta `origen,referencia,obligacion,fecha_valor,neto,estado`. Usar un identificador estable del origen bancario, referencia única de movimiento, número exacto del Core, fecha ISO, COP sin separadores de miles y estado EJECUTADO. El lote es atómico; una relectura idéntica no duplica movimientos. Importar no acredita el giro. Vincular en **Liquidación** únicamente tras cotejar fecha, beneficiario y neto en la liquidación aceptada. Si hay pagos divididos, fechas distintas o abonos no explicados, no forzar la vinculación.
+5. **Validar archivo oficial** recalcula impedimentos. **Descargar archivo autorizado para cargue manual** solo entrega el plano ya validado en Facilidat, con huella comprobada; no convierte un Excel en plano. Si cambia la preparación o el plano, se detiene la descarga. No hay envío automático.
+
+El permiso existente `gestion_creditos.operar_cierre_cartera_sme` permite consultar; se exige además `sme_operaciones.conciliar_sme` para incorporar evidencia, o `sme_operaciones.descargar_oficial_sme` para retirar un plano habilitado. Se sigue requiriendo staff sin PerfilPagador.
+
+## Fuentes y límites
+
+- Configurar las custodias existentes `SME_ARCHIVO_PRIVADO` y `SME_PLANTILLA_PRIVADA`; `SME_REGLAS_PRIVADAS` contiene la matriz de 36 reglas y el JSON aceptados. Se comprueban las huellas ancladas antes de aplicar correcciones. En octubre además se vinculan las dos bases exactas: positiva e inventario. No se copian las fuentes personales al repositorio.
+- `I=0` significa vigente, no Libranza. No se genera novedad negativa a partir de la edad de mora. Los códigos se mantienen como texto, incluidos H=00, J=01, R=000 y códigos municipales con cero inicial. La dirección residencial o la ciudad de la empresa no se convierten en correspondencia. Una localidad declarada se resuelve en el catálogo DIVIPOLA versionado del Core.
+- `K=0` exige originación y cobertura de compras, reestructuraciones, refinanciaciones y transferencias desde apertura hasta el corte. Un abono registrado como recálculo del plan no determina K. En una revisión individual se vinculan los eventos existentes y su soporte; si cambia el inventario se requiere revalidar. L=F para situación normal.
+- La fecha de desembolso, comprobante de activación y movimiento de estado del Core acreditan el hecho del giro en el cierre; no prueban por sí solos su importe neto. El monto aprobado, comisiones/IVA y capital del plan son bases distintas. Para S se coteja el importe ejecutado y la liquidación aceptada, no se vuelve a hacer OCR. Para T se resta únicamente el principal efectivamente aplicado al corte, después de cuadrar pagos, componentes y capital del cierre. Si neto y base contable son distintos o el desglose es incompleto, T queda pendiente.
+
+## Autorización electrónica
+
+Deshabilitada por defecto. Requiere redacción y habilitación independientes. `SME_AUTORIZACION_HABILITADA=1`, `SME_POLITICA_ARCHIVO` privado y `SME_POLITICA_SHA256` fijado por el responsable. JSON: `producto=LIBRANZA`, `finalidad=REPORTE_A_CENTRALES_DE_INFORMACION`, `version`, `texto`, `aprobacion` y `hasta` ISO. Opcional `datos_desde` solo si el texto aprobado permite expresamente cubrir esos períodos. Sin ese alcance no se presume autorización de datos anteriores. La fecha de aceptación nunca se retrotrae.
+
+El titular decide en la originación o en Mi crédito sin preselección. Su recibo conserva texto íntegro, versión, finalidad, alcance, obligación, titular, decisión, canal y hora de servidor. Un rechazo posterior impide usar la autorización previa. No se envían invitaciones y no se considera equivalente la casilla genérica de términos.
+
+## Acta de período y plano
+
+`SME_ACTA_ARCHIVO` y `SME_ACTA_SHA256` son parámetros de custodia, no editables desde la bandeja. Una primera edición del acta puede acreditar solo `suscriptor`, `fin_periodo`, `plantilla_sha256` y `referencia_habilitacion` durante la preparación: no habilita la descarga. N se deriva únicamente para ese período. Opcionalmente `origen_por_obligacion` admite un registro institucional común indexado por número de obligación: ID Core, suscriptor, origen PROPIA, apertura ISO, soporte de originación y cuatro registros con referencia, desde, hasta, cobertura completa y eventos. Solo cuatro historias completas sin eventos, sin recálculos del Core y con fecha de apertura concordante permiten derivar K=0. En otro caso se revisa el soporte individual. `no_aplica_documentado` solo admite referencias oficiales de aplicabilidad por obligación para Q, la pareja AA/AB y correspondencia; no sustituye celdas, S/T, identidad o consentimiento.
+
+Tras validar nativamente el plano con la plantilla original y aprobar la población y los reclamos, la custodia incorpora `preparacion_sha256` (visible en la bandeja), `acta_validacion_nativa`, `cobertura_y_reclamos_verificados=true`, `aprobacion_manual`, `plano_archivo` (nombre .txt sin ruta) y `plano_sha256`; actualiza la huella del acta por el canal independiente. El plano debe estar en la misma carpeta privada. No utilizar un recibo sintético para una entrega real. Si falta cualquiera de estas condiciones, no hay archivo autorizado.

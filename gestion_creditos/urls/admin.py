@@ -8,10 +8,14 @@ from django.urls import path
 from django.views.generic import RedirectView
 from .. import views
 from ..views import reporte_sme
+from sme_operaciones import views as operaciones_sme
 
 app_name = 'gestion'
 
 urlpatterns = [
+    path('reportes/centrales/datacredito/<uuid:cierre_id>/trabajo/lotes/', operaciones_sme.lote, name='sme_lote'),
+    path('reportes/centrales/datacredito/<uuid:cierre_id>/casos/<int:pk>/', operaciones_sme.caso, name='sme_caso'),
+    path('reportes/centrales/datacredito/<uuid:cierre_id>/trabajo/<slug:accion>/', operaciones_sme.bandeja, name='sme_trabajo'),
     # ========================================
     # DASHBOARDS ADMINISTRATIVOS
     # ========================================

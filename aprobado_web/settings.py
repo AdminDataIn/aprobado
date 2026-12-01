@@ -235,6 +235,7 @@ INSTALLED_APPS = [
     'usuarios',
     'configuraciones',
     'gestion_creditos',
+    'sme_operaciones',
     'usuariocreditos',
     'contractors',
     'integrations',
@@ -386,6 +387,13 @@ if WHITENOISE_AVAILABLE:
 MEDIA_URL = '/media/'
 MEDIA_ROOT = os.environ.get('MEDIA_ROOT', os.path.join(BASE_DIR, 'media'))
 SME_ARCHIVO_PRIVADO = os.environ.get('SME_ARCHIVO_PRIVADO', '')
+SME_REGLAS_PRIVADAS = os.environ.get('SME_REGLAS_PRIVADAS', '')
+# Pointers and digests only. No policy, native validation or release is enabled by default.
+SME_POLITICA_ARCHIVO = os.environ.get('SME_POLITICA_ARCHIVO', '')
+SME_POLITICA_SHA256 = os.environ.get('SME_POLITICA_SHA256', '')
+SME_AUTORIZACION_HABILITADA = os.environ.get('SME_AUTORIZACION_HABILITADA') == '1'
+SME_ACTA_ARCHIVO = os.environ.get('SME_ACTA_ARCHIVO', '')
+SME_ACTA_SHA256 = os.environ.get('SME_ACTA_SHA256', '')
 SME_PLANTILLA_PRIVADA = os.environ.get('SME_PLANTILLA_PRIVADA', '')
 # Activar solo despues de configurar el location internal documentado en ID-00.
 PROTECTED_LEGACY_X_ACCEL = os.environ.get('PROTECTED_LEGACY_X_ACCEL', 'False').lower() == 'true'

@@ -117,6 +117,17 @@ def desde_archivo(mes):
                         instantanea=fuente['instantanea'], preliminar=mes=='2026-11', archivo_origen=mes))
 
 
+def campos_ficha(d):
+    nombre = ' '.join((' '.join(filter(None, [d.get('nombres'), d.get('apellidos')]))).upper().split())
+    movil = re.sub(r'[\s()-]', '', str(d.get('telefono') or '')).removeprefix('+57')
+    return {k: valor for k, valor, ok in [
+        ('B', d.get('cedula'), str(d.get('cedula') or '').isdigit()),
+        ('D', nombre, 0 < len(nombre) <= 45 and all(v.isalpha() or v == ' ' for v in nombre)),
+        ('AI', d.get('correo_electronico'), re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', d.get('correo_electronico') or '')),
+        ('AJ', movil, re.fullmatch(r'3\d{9}', movil)),
+    ] if ok}
+
+
 def enriquecer(datos):
     rows=datos['filas']
     fichas={d['credito_id']:d for d in CreditoLibranza.objects.filter(credito_id__in=[r['credito_id_interno'] for r in rows]).values(
@@ -125,13 +136,7 @@ def enriquecer(datos):
         f=campos_preparacion(r,date.fromisoformat(str(datos['corte'])))
         f['C']=r['numero_obligacion_interno']
         d=fichas.get(r['credito_id_interno'],{})
-        nombre=' '.join((' '.join(filter(None,[d.get('nombres'),d.get('apellidos')]))).upper().split())
-        movil=re.sub(r'[\s()-]','',str(d.get('telefono') or '')).removeprefix('+57')
-        for k,value,ok in [('B',d.get('cedula'),str(d.get('cedula') or '').isdigit()),
-                           ('D',nombre,0<len(nombre)<=45 and all(v.isalpha() or v==' ' for v in nombre)),
-                           ('AI',d.get('correo_electronico'),re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',d.get('correo_electronico') or '')),
-                           ('AJ',movil,re.fullmatch(r'3\d{9}',movil))]:
-            if ok:f[k]=value
+        f.update(campos_ficha(d))
         r['campos_mensuales']={k:v for k,v in f.items() if v is not None}
     return datos
 

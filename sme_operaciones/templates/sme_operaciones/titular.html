@@ -1,0 +1,6 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Autorización de reporte | Libranza</title><main><h1>Autorización de reporte</h1>
+<p>Obligación {{ credito.numero_credito }}</p>
+{% if recibo %}<p role="status">Decisión registrada el {{ recibo.fecha }}: {{ recibo.aceptada|yesno:"autorizado,no autorizado" }}.</p>{% endif %}
+<form method="post">{% csrf_token %}{% include 'sme_operaciones/decision.html' %}<button>Registrar mi decisión</button></form>
+<a href="{% url 'libranza:mi_credito' %}">Volver a Mi crédito</a></main></html>

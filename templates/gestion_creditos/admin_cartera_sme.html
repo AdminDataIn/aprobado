@@ -50,9 +50,17 @@
         </section>
         <section aria-labelledby="titulo-oficial" class="border-top pt-3 mb-4">
             <h2 id="titulo-oficial" class="h5">Archivo oficial Facilidat</h2>
+            {% if cierre.producto == 'LIBRANZA' %}
+            <nav class="d-flex gap-3 flex-wrap mb-2">
+                <a href="{% url 'gestion:sme_trabajo' cierre.pk 'administrativo' %}">Descargar reporte administrativo conciliado</a>
+                <a href="{% url 'gestion:sme_trabajo' cierre.pk 'bandeja' %}">Resolver excepciones</a>
+                <a href="{% url 'gestion:sme_trabajo' cierre.pk 'preparar' %}">Preparar primera entrega · NO REMITIR</a>
+                <a href="{% url 'gestion:sme_trabajo' cierre.pk 'validar' %}">Validar archivo oficial</a>
+                <a href="{% url 'gestion:sme_trabajo' cierre.pk 'autorizado' %}">Descargar archivo autorizado para cargue manual</a>
+            </nav>{% endif %}
             <details><summary>Pendientes de validación y plantilla original</summary>
                 <ul class="my-2">{% for motivo in pendientes_oficiales %}<li>{{ motivo }}</li>{% endfor %}</ul>
-                <p class="small">Octubre homologado: 59 positivas financieras; 41 tipos documentales y 10 fechas AC pendientes. Sin S/T ni autorización de reporte individual acreditados para las 59.</p>
+                <p class="small">Los pendientes de cada obligación se consultan en la bandeja del corte.</p>
                 <a href="{% url 'gestion:sme_archivo' 'plantilla' %}">Descargar plantilla original vacía (.xls)</a> ·
                 <a href="{% url 'gestion:sme_archivo' 'kit-nativo' %}">Ensayo nativo sin titulares (.zip)</a>
             </details>

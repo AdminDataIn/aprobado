@@ -1,6 +1,7 @@
 from .common import *
 from .common import _rate_limit_simple
 from usuarios.product_flow import solicitante_credito_required
+from sme_operaciones import consentimiento as sme
 from django.core.exceptions import PermissionDenied
 from gestion_creditos.services.restriccion_empresa import EmpresaRestringida, restriccion_vigente
 from gestion_creditos.services.captura_documental import preparar_identidad_formulario, consumir_documentos
@@ -61,19 +62,20 @@ def solicitud_credito_libranza_view(request):
                     credito_libranza_detalle = form.save(commit=False)
                     credito_libranza_detalle.credito = credito_principal
                     credito_libranza_detalle.save()
+                    sme.registrar(request.user, credito_principal, request.POST, originacion=True)
                     consumir_documentos(sesion=sesion_documental, actor=request.user, credito=credito_principal)
                     # El parsing de certificado se ejecuta después del save para reutilizar
                     # el FileField persistido y dejar trazabilidad para una futura fase OCR.
                     procesar_certificado_bancario(credito_libranza_detalle)
-            except (IntegrityError, CostoOriginacionLibranzaError, EmpresaRestringida) as exc:
+            except (IntegrityError, sme.DecisionInvalida, CostoOriginacionLibranzaError, EmpresaRestringida) as exc:
                 mensaje = (
                     exc.messages[0]
-                    if isinstance(exc, (CostoOriginacionLibranzaError, EmpresaRestringida))
+                    if isinstance(exc, (sme.DecisionInvalida, CostoOriginacionLibranzaError, EmpresaRestringida))
                     else 'Ya existe una solicitud registrada con esta cedula. No es posible crear una nueva solicitud.'
                 )
                 form.add_error(
                     'empresa' if isinstance(exc, EmpresaRestringida) else (
-                        None if isinstance(exc, CostoOriginacionLibranzaError) else 'cedula'),
+                        None if isinstance(exc, (CostoOriginacionLibranzaError, sme.DecisionInvalida)) else 'cedula'),
                     mensaje,
                 )
                 if is_ajax:
@@ -81,6 +83,7 @@ def solicitud_credito_libranza_view(request):
                 tasa_libranza = obtener_tasa_credito(Credito.LineaCredito.LIBRANZA)
                 tasa_libranza_decimal = tasa_libranza / Decimal('100')
                 return render(request, 'gestion_creditos/solicitud_libranza.html', {
+                    'presentacion_sme': sme.presentacion(request.user),
                     'form': form,
                     'vinculo_laboral': vinculo_laboral,
                     'libranza_tasa_mensual': tasa_libranza,
@@ -155,6 +158,7 @@ def solicitud_credito_libranza_view(request):
     tasa_libranza = obtener_tasa_credito(Credito.LineaCredito.LIBRANZA)
     tasa_libranza_decimal = tasa_libranza / Decimal('100')
     return render(request, 'gestion_creditos/solicitud_libranza.html', {
+        'presentacion_sme': sme.presentacion(request.user),
         'form': form,
         'vinculo_laboral': vinculo_laboral,
         'libranza_tasa_mensual': tasa_libranza,

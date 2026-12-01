@@ -152,6 +152,9 @@ def dashboard_libranza_view(request, credito_id=None):
         'es_libranza': True,  # ⭐ Flag para identificar dashboard de Libranza
         'adelanto_eligibility': evaluar_elegibilidad_adelanto(request.user),
     }
+    from sme_operaciones.consentimiento import libranzas, politica
+    context['sme_ofrecer'] = bool(credito_actual and politica() and libranzas().filter(
+        pk=credito_actual.pk, usuario=request.user).exists())
     return render(request, 'usuariocreditos/dashboard_libranza.html', context)
 
 

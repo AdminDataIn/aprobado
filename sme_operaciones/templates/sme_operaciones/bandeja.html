@@ -1,0 +1,13 @@
+{% extends 'sme_operaciones/base.html' %}{% block contenido %}
+<h1>Primera entrega positiva · {{ cierre.corte|date:"Y-m-d" }}</h1>
+{% if motivos %}<strong>NO REMITIR</strong><ul>{% for m in motivos %}<li>{{ m }}</li>{% endfor %}</ul>
+{% else %}<strong>Preparación conciliada</strong><p>Plano respaldado por el acta de validación nativa y su aprobación.</p>{% endif %}
+<small>Huella de preparación: {{ huella }}</small>
+<section><h2>Lote bancario</h2><form method="post" enctype="multipart/form-data" action="{% url 'gestion:sme_lote' cierre.pk %}">
+{% csrf_token %}<label>Extracto CSV <input type="file" name="lote" accept=".csv,text/csv" required></label>
+<button>Incorporar movimientos</button><p>Columnas: origen, referencia, obligacion, fecha_valor, neto, estado. Moneda: COP. Estado: EJECUTADO.</p></form></section>
+<section><h2>Obligaciones</h2><div class="scroll"><table><thead><tr><th>Obligación</th><th>Situación</th><th>Campos pendientes</th><th>Conciliación</th></tr></thead>
+<tbody>{% for r in filas %}<tr><td><a href="{% url 'gestion:sme_caso' cierre.pk r.id %}">{{ r.numero }}</a></td>
+<td>{{ r.categoria }} {% if r.elegible %}· Preparada{% elif not r.positiva %}· Fuera de selección positiva{% endif %}</td>
+<td>{{ r.faltantes|join:", " }}</td><td>{{ r.motivos|join:" " }}</td></tr>{% endfor %}</tbody></table></div></section>
+{% endblock %}

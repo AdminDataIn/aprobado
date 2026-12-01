@@ -663,6 +663,7 @@ MODIFICAR:
                         </div>
 
                         <!-- Términos y condiciones -->
+                        {% include 'sme_operaciones/decision.html' %}
                         <div class="terms-container">
                             <div class="terms-content">
                                 <input type="checkbox" id="terms" required>
@@ -867,6 +868,7 @@ MODIFICAR:
             const inputs = form.querySelectorAll('input, select, textarea');
 
             inputs.forEach(input => {
+                if (['decision_sme', 'presentacion_sme'].includes(input.name)) return;
                 if (input.type !== 'submit' && input.type !== 'button' && input.name !== 'csrfmiddlewaretoken' && input.name !== 'sesion_documental_id') {
                     formData[input.name] = input.value;
                 }
@@ -884,6 +886,7 @@ MODIFICAR:
                 const form = document.getElementById('formularioLibranza');
 
                 for (const name in formData) {
+                    if (['decision_sme', 'presentacion_sme'].includes(name)) continue;
                     if (name === 'sesion_documental_id') continue;
                     const input = form.querySelector(`[name="${name}"]`);
                     if (input) {

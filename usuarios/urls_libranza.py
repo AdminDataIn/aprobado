@@ -9,11 +9,13 @@ from . import views
 from .forms import ProductPasswordResetForm
 from gestion_creditos import views as gestion_views
 from usuariocreditos import views as credito_views
+from sme_operaciones.views import decision as decision_sme
 
 
 app_name = 'libranza'
 
 urlpatterns = [
+    path('mi-credito/<int:credito_id>/autorizacion-reporte/', decision_sme, name='sme_decision'),
     path('', views.libranza_landing, name='landing'),
     path('simulador/', views.simulador_libranza, name='simulador'),
     path(

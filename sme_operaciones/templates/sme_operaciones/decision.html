@@ -1,0 +1,9 @@
+{% if presentacion_sme %}
+<fieldset class="my-3"><legend class="h6">Autorización de reporte a centrales</legend>
+<p>{{ presentacion_sme.texto|linebreaksbr }}</p>
+<p>Versión {{ presentacion_sme.version }}. La decisión rige desde hoy hasta {{ presentacion_sme.hasta }}. Períodos cubiertos: desde {{ presentacion_sme.datos_desde|default:"la fecha de su decisión" }}.</p>
+<input type="hidden" name="presentacion_sme" value="{{ presentacion_sme.token }}">
+<label><input type="radio" name="decision_sme" value="acepto"> Autorizo el reporte</label>
+<label><input type="radio" name="decision_sme" value="no_acepto"> No autorizo</label>
+</fieldset>
+{% endif %}

@@ -15,6 +15,7 @@
     {% include 'base/favicon.html' %}
 </head>
 <body>
+    {% if sme_ofrecer %}<p class="container my-2"><a href="{% url 'libranza:sme_decision' credito_actual.pk %}">Autorización de reporte a centrales</a></p>{% endif %}
     <!-- Loader Global -->
     <div id="globalLoader">
         <div id="lottieLoader"></div>
