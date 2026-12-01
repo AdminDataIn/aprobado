@@ -1,6 +1,7 @@
 ﻿from django.contrib import admin, messages
 from django import forms
 from . import admin_restricciones  # Register the permission-controlled lifecycle.
+from . import admin_contencion  # Register the nominal financial incident control.
 from gestion_creditos.document_widgets import DocumentosPrivadosAdminMixin
 from gestion_creditos.services.documentos_privados import url_documento
 from django.contrib.admin.helpers import ActionForm
@@ -1085,7 +1086,8 @@ class PagoBREBAdmin(admin.ModelAdmin):
         'valor_aprobado', 'fecha_pago_reportada', 'referencia_reportada',
         'notas', 'fingerprint_reporte',
         'estado', 'clave_idempotencia', 'creado_en', 'revisado_en',
-        'revisado_por', 'motivo_rechazo', 'historial_pago', 'comprobante_protegido',
+        'revisado_por', 'motivo_rechazo', 'motivo_cierre', 'evidencia_cierre',
+        'referencia_conciliada', 'importe_conciliado', 'historial_pago', 'comprobante_protegido',
     )
     fields = readonly_fields
 

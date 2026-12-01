@@ -624,11 +624,13 @@ class PagosOfflineServiceTest(TestCase):
         self.assertEqual(len(pagos_validos), 1)
         mail.outbox = []
 
-        pagos_exitosos, errores = credit_services.procesar_lote_pago_empresa(
-            lote,
-            usuario=self.user,
-            notas='Carga confirmada desde prueba',
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            pagos_exitosos, errores = credit_services.procesar_lote_pago_empresa(
+                lote,
+                usuario=self.user,
+                notas='Carga confirmada desde prueba',
+            )
+            self.assertEqual(mail.outbox, [])
 
         self.assertEqual(pagos_exitosos, 1)
         self.assertEqual(errores, [])

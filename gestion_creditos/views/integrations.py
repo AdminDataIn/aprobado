@@ -1,4 +1,6 @@
 from .common import *
+from .common import _map_wompi_status_to_intent
+from ..services.breb_contencion import EscrituraContenida
 
 
 @csrf_exempt
@@ -121,6 +123,9 @@ def wompi_webhook_view(request):
 
         return JsonResponse({'status': 'ok'}, status=200)
 
+    except EscrituraContenida:
+        # Preserve the gateway observation; do not acknowledge a missing posting.
+        return JsonResponse({'status': 'pendiente_conciliacion'}, status=503)
     except json.JSONDecodeError as e:
         logger.error(f"Error al decodificar JSON del webhook: {str(e)}")
         return JsonResponse({'error': 'Invalid JSON'}, status=400)

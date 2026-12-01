@@ -1905,6 +1905,7 @@ class PagoBREB(models.Model):
         APROBADO = 'APROBADO', 'Aprobado'
         RECHAZADO = 'RECHAZADO', 'Rechazado'
         ANULADO = 'ANULADO', 'Anulado'
+        CERRADO_SIN_APLICACION = 'CERRADO_SIN_APLICACION', 'Cerrado sin aplicación'
 
     credito = models.ForeignKey(
         Credito,
@@ -1981,6 +1982,8 @@ class PagoBREB(models.Model):
         related_name='pagos_breb_revisados',
     )
     motivo_rechazo = models.TextField(blank=True)
+    motivo_cierre = models.CharField(max_length=1000, blank=True, default='')
+    evidencia_cierre = models.CharField(max_length=120, blank=True, default='')
     historial_pago = models.OneToOneField(
         HistorialPago,
         on_delete=models.PROTECT,
@@ -1995,6 +1998,8 @@ class PagoBREB(models.Model):
         verbose_name_plural = 'Pagos BRE-B reportados'
         permissions = [
             ('review_pagobreb', 'Puede verificar y decidir pagos BRE-B'),
+            ('close_pagobreb', 'Puede cerrar reportes BRE-B sin aplicación'),
+            ('resolve_pagobreb_conflict', 'Puede resolver conflictos BRE-B entre canales'),
         ]
         indexes = [
             models.Index(fields=['estado', '-creado_en'], name='pago_breb_estado_fecha_idx'),
@@ -2017,6 +2022,17 @@ class PagoBREB(models.Model):
             models.UniqueConstraint(fields=['hash_comprobante'],
                 condition=models.Q(estado='APROBADO') & ~models.Q(hash_comprobante=''),
                 name='breb_soporte_aplicado_unico'),
+            models.CheckConstraint(
+                condition=~models.Q(estado='CERRADO_SIN_APLICACION') | (
+                    models.Q(revisado_en__isnull=False, revisado_por__isnull=False,
+                             valor_aprobado__isnull=True, historial_pago__isnull=True, motivo_rechazo='',
+                             referencia_conciliada__isnull=False, importe_conciliado__isnull=False,
+                             importe_conciliado=models.F('valor_reportado'))
+                    & ~models.Q(motivo_cierre='') & ~models.Q(evidencia_cierre='')
+                    & ~models.Q(referencia_conciliada='')
+                ),
+                name='breb_cierre_con_evidencia_sin_pago',
+            ),
         ]
 
     def __str__(self):
@@ -2370,6 +2386,60 @@ class DetalleContablePago(models.Model):
     def __str__(self):
         cuota_label = f'Cuota {self.cuota.numero_cuota}' if self.cuota_id else 'Sin cuota'
         return f'{self.pago.referencia_pago} - {cuota_label} - ${self.monto_total_aplicado}'
+
+
+class TransicionContencionBREB(models.Model):
+    """Ledger for the single Libranza/BRE-B financial write scope."""
+    contenida = models.BooleanField()
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    motivo = models.CharField(max_length=300)
+    ticket = models.CharField(max_length=80)
+    fecha = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        default_permissions = ('view',)
+        permissions = [
+            ('contain_libranza_writes', 'Activar contencion de escrituras Libranza'),
+            ('resume_libranza_writes', 'Retirar contencion de escrituras Libranza'),
+        ]
+        verbose_name = 'transición de contención financiera BRE-B'
+        verbose_name_plural = 'contención financiera BRE-B'
+
+
+class VinculoCierrePagoBREB(models.Model):
+    detalle = models.OneToOneField(PagoBREBDetalle, on_delete=models.PROTECT, related_name='vinculo_cierre')
+    asiento = models.OneToOneField(DetalleContablePago, on_delete=models.PROTECT, related_name='cierre_breb')
+
+
+class IdentidadAplicacionLibranza(models.Model):
+    pago = models.OneToOneField(HistorialPago, on_delete=models.PROTECT, related_name='identidad_breb_guard')
+    referencia = models.CharField(max_length=120, blank=True, db_index=True)
+    huella = models.CharField(max_length=64, blank=True, db_index=True)
+    grupo = models.CharField(max_length=80, blank=True)
+    cuotas = models.JSONField(default=list)
+
+
+class ResolucionConflictoBREB(models.Model):
+    reporte = models.ForeignKey(PagoBREB, on_delete=models.PROTECT, related_name='resoluciones_conflicto')
+    revisor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    clave = models.CharField(max_length=64)
+    alcance = models.JSONField()
+    motivo = models.CharField(max_length=1000)
+    evidencia = models.CharField(max_length=120)
+    referencia_cotejada_reporte = models.CharField(max_length=120)
+    creada_en = models.DateTimeField(auto_now_add=True)
+    aplicada_en = models.DateTimeField(null=True, blank=True)
+    pago = models.ForeignKey(HistorialPago, on_delete=models.PROTECT, null=True, blank=True, related_name='+')
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['reporte', 'clave'], name='breb_resolucion_por_operacion'),
+            models.CheckConstraint(
+                condition=(models.Q(pago__isnull=True, aplicada_en__isnull=True)
+                           | models.Q(pago__isnull=False, aplicada_en__isnull=False)),
+                name='breb_conflicto_consumo_completo',
+            ),
+        ]
 
 
 #? ----- MODELOS DE BILLETERA DIGITAL -----

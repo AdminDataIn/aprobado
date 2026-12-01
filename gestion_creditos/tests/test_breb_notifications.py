@@ -1,4 +1,5 @@
 import io
+import smtplib
 import tempfile
 from queue import Queue
 from threading import Barrier, Thread
@@ -35,6 +36,7 @@ class AlertFixture(PagoBREBBaseMixin):
             CREDIT_INTERNAL_NOTIFICATION_EMAILS=['operacion@aprobado.test', 'revision@aprobado.test'],
             PRIMARY_DOMAIN_HOST='aprobado.test',
             ALLOWED_HOSTS=['testserver', 'localhost'],
+            PASSWORD_HASHERS=['django.contrib.auth.hashers.MD5PasswordHasher'],
         )
         settings.enable()
         self.addCleanup(settings.disable)
@@ -149,6 +151,62 @@ class BrebNotificationsTest(AlertFixture, TransactionTestCase):
             self.assertEqual(enviar_alerta_interna(evento.pk), 'INCIERTA')
         self.assertFalse(reencolar_alerta_interna(evento.pk))
 
+    @override_settings(
+        EMAIL_BACKEND='aprobado_web.email_backends.SafeRoutingEmailBackend',
+        EMAIL_HOST='smtp.aprobado.test', EMAIL_HOST_USER='remitente@aprobado.test',
+        EMAIL_HOST_PASSWORD='credencial-sintetica', EMAIL_QA_MODE=False,
+    )
+    def test_smtp_distingue_rechazo_de_desconexion_y_conserva_cartera(self):
+        casos = (
+            ('AUTH', 'login', smtplib.SMTPAuthenticationError(535, b'NO-INCLUIR'),
+             'FALLIDA', 'SMTP_FALLO_ANTES_DATOS'),
+            ('RCPT', 'sendmail', smtplib.SMTPRecipientsRefused({'privado@example.test': (550, b'NO-INCLUIR')}),
+             'FALLIDA', 'SMTP_RECHAZO_EXPLICITO'),
+            ('DATA', 'sendmail', smtplib.SMTPDataError(451, b'NO-INCLUIR'),
+             'FALLIDA', 'SMTP_RECHAZO_EXPLICITO'),
+            ('DATA_SIN_RECHAZO', 'sendmail', smtplib.SMTPDataError(354, b'NO-INCLUIR'),
+             'INCIERTA', 'SMTP_RESULTADO_INCIERTO'),
+            ('DESCONECTADO', 'sendmail', smtplib.SMTPServerDisconnected('NO-INCLUIR'),
+             'INCIERTA', 'SMTP_RESULTADO_INCIERTO'),
+        )
+        for ref, etapa, error, estado, codigo in casos:
+            with self.subTest(ref=ref), patch('django.core.mail.backends.smtp.smtplib.SMTP') as smtp:
+                evento = self.evento(referencia_reportada=ref)
+                tablas = (PagoBREB, PagoBREBDetalle, HistorialPago, DetalleContablePago, CuotaAmortizacion, Credito)
+                antes = [list(m.objects.order_by('pk').values()) for m in tablas]
+                cliente = smtp.return_value
+                getattr(cliente, etapa).side_effect = error
+                with self.assertLogs('gestion_creditos.services.breb_notifications') as logs:
+                    self.assertEqual(enviar_alerta_interna(evento.pk), estado)
+                self.assertNotIn('NO-INCLUIR', '\n'.join(logs.output))
+                self.assertNotIn('privado@example.test', '\n'.join(logs.output))
+                evento.refresh_from_db()
+                self.assertEqual((evento.estado, evento.codigo_error, evento.numero_intentos), (estado, codigo, 1))
+                self.assertIsNone(evento.enviado_en)
+                if etapa == 'login':
+                    cliente.sendmail.assert_not_called()
+                else:
+                    cliente.sendmail.assert_called_once()
+                self.broker_breb.reset_mock()
+                salida = io.StringIO()
+                call_command('reintentar_alerta_breb', evento.pk, stdout=salida)
+                self.assertIn(f'codigo={codigo}', salida.getvalue())
+                self.broker_breb.assert_not_called()
+                if estado == 'FALLIDA':
+                    getattr(cliente, etapa).side_effect = None
+                    cliente.sendmail.return_value = {}
+                    call_command('reintentar_alerta_breb', evento.pk, confirmar=True, stdout=io.StringIO())
+                    self.broker_breb.assert_called_once_with(args=[evento.pk], retry=False)
+                    self.assertEqual(enviar_alerta_interna(evento.pk), 'ENVIADA')
+                    evento.refresh_from_db()
+                    self.assertEqual(evento.numero_intentos, 2)
+                    self.assertIsNotNone(evento.enviado_en)
+                else:
+                    with self.assertRaises(CommandError):
+                        call_command('reintentar_alerta_breb', evento.pk, confirmar=True, stdout=io.StringIO())
+                    self.broker_breb.assert_not_called()
+                self.assertEqual(antes, [list(m.objects.order_by('pk').values()) for m in tablas])
+
     def test_caida_despues_smtp_conserva_reserva_incierta(self):
         evento = self.evento()
         save = NotificacionPagoBREB.save
@@ -211,13 +269,15 @@ class BrebNotificationsTest(AlertFixture, TransactionTestCase):
 
     def test_rechazo_neutral_no_modifica_cartera_ni_evidencia(self):
         pago = self._reportar()
-        registrar_pago_credito(
-            credito=self.credito, monto=self.cuota.valor_cuota,
-            referencia_pago='MANUAL-ANTES-REVISION',
-            metodo_pago=HistorialPago.MetodoPago.OFFLINE_MANUAL,
-            origen_registro=HistorialPago.OrigenRegistro.REGISTRO_MANUAL_PAGADOR,
-            usuario=self.pagador, empresa=self.empresa,
-        )
+        # Emulate a prior movement without implying this legacy sequence remains allowed.
+        with patch('gestion_creditos.services.breb_guard.validar_guarda', return_value=[]):
+            registrar_pago_credito(
+                credito=self.credito, monto=self.cuota.valor_cuota,
+                referencia_pago='MANUAL-ANTES-REVISION',
+                metodo_pago=HistorialPago.MetodoPago.OFFLINE_MANUAL,
+                origen_registro=HistorialPago.OrigenRegistro.REGISTRO_MANUAL_PAGADOR,
+                usuario=self.pagador, empresa=self.empresa,
+            )
         mail.outbox.clear()
         modelos = (HistorialPago, DetalleContablePago, CuotaAmortizacion, Credito, PagoBREBDetalle)
         antes = [list(model.objects.order_by('pk').values()) for model in modelos]

@@ -17,6 +17,7 @@ from .models import Credito, HistorialEstado, CuentaAhorro, MovimientoAhorro, Co
 from .services.accounting import registrar_detalle_contable_abono_capital, registrar_detalle_contable_pago
 from .services.tasa_service import obtener_tasa_credito
 from .services import dashboard_metrics
+from .services import breb_contencion
 from .services.libranza_rules import (
     calcular_primera_fecha_pago_libranza,
     obtener_fecha_primera_cuota_credito,
@@ -107,6 +108,7 @@ def gestionar_cambio_estado_credito(
     componentes_financieros=None,
     clave_idempotencia=None,
     por_recaudo_breb=False,
+    diferir_aviso_pago=False,
 ):
     """
     Centraliza todos los cambios de estado de un crédito, registrando el historial.
@@ -170,7 +172,7 @@ def gestionar_cambio_estado_credito(
             enviar_notificacion_cambio_estado(credito, nuevo_estado, motivo)
         except Exception:
             logger.exception("Error al notificar el cambio de estado del credito %s", credito.pk)
-    if por_recaudo_breb:
+    if por_recaudo_breb or diferir_aviso_pago:
         transaction.on_commit(notificar)
     else:
         notificar()
@@ -293,7 +295,7 @@ def iniciar_proceso_desembolso(credito):
 
 
 @transaction.atomic
-def actualizar_saldo_tras_pago(credito, monto_pagado, pago=None):
+def actualizar_saldo_tras_pago(credito, monto_pagado, pago=None, *, diferir_aviso_pago=False):
     """
     Actualiza el saldo del crédito después de recibir un pago.
 
@@ -321,6 +323,7 @@ def actualizar_saldo_tras_pago(credito, monto_pagado, pago=None):
     """
     credito_id = credito.id
     es_breb = pago is not None and pago.origen_registro == HistorialPago.OrigenRegistro.REPORTE_BREB
+    breb_contencion.admitir_creditos([credito_id])
     credito = Credito.objects.select_for_update().get(id=credito_id)
 
     # ✅ Validar y completar datos críticos si faltan
@@ -479,6 +482,7 @@ def actualizar_saldo_tras_pago(credito, monto_pagado, pago=None):
                 credito=credito,
                 nuevo_estado=Credito.EstadoCredito.PAGADO,
                 motivo="Crédito saldado automáticamente por pago.", por_recaudo_breb=es_breb,
+                diferir_aviso_pago=diferir_aviso_pago,
             )
         credito_quedo_pagado = True
     else:
@@ -502,7 +506,7 @@ def actualizar_saldo_tras_pago(credito, monto_pagado, pago=None):
             gestionar_cambio_estado_credito(
                 credito=credito,
                 nuevo_estado=Credito.EstadoCredito.ACTIVO,
-                motivo="Crédito actualizado a ACTIVO por pago."
+                motivo="Crédito actualizado a ACTIVO por pago.", diferir_aviso_pago=diferir_aviso_pago,
             )
 
     # Asegurar que no queden saldos negativos
@@ -525,7 +529,7 @@ def actualizar_saldo_tras_pago(credito, monto_pagado, pago=None):
     )
 
     # Enviar confirmación de pago por email
-    if not es_breb:
+    if not es_breb and not diferir_aviso_pago:
         _notificar_pago_aplicado(credito, monto_pagado, credito.saldo_pendiente)
 
 
@@ -546,11 +550,37 @@ def _aplicar_pago_a_cuotas(credito, monto_pagado, pago=None):
     - Si el abono cubre la cuota completa, se marca como pagada.
     - Si el abono es parcial, se actualiza monto_pagado y se deja pendiente.
     """
-    monto_restante = Decimal(monto_pagado)
-    cuotas_pendientes = credito.tabla_amortizacion.filter(pagada=False).order_by('numero_cuota')
     aplicaciones_contables = []
+    for cuota, monto_aplicado, cerrar, diferencia in _recorrer_aplicacion(
+            credito, monto_pagado, tolera_redondeo=_pago_admite_tolerancia_redondeo(pago)):
+        cuota.monto_pagado = (cuota.monto_pagado or Decimal('0.00')) + monto_aplicado
+        if cerrar:
+            cuota.pagada = True
+            cuota.fecha_pago = _fecha_aplicacion_pago(pago)
+            cuota.save(update_fields=['monto_pagado', 'pagada', 'fecha_pago'])
+            if diferencia:
+                _registrar_nota_cierre_por_tolerancia(pago, cuota, diferencia)
+        else:
+            cuota.save(update_fields=['monto_pagado'])
+        aplicaciones_contables.append({'credito': credito, 'cuota': cuota, 'monto_aplicado': monto_aplicado})
+    if pago is not None and aplicaciones_contables:
+        registrar_detalle_contable_pago(pago=pago, aplicaciones=aplicaciones_contables)
 
+
+def _recorrer_aplicacion(credito, monto, *, tolera_redondeo=False, clase='CUOTAS'):
+    monto_restante = Decimal(monto)
+    cuotas_pendientes = credito.tabla_amortizacion.filter(pagada=False).order_by('numero_cuota', 'pk')
+    tolerancia = obtener_tolerancia_redondeo_pago_manual() if tolera_redondeo else Decimal('0')
     for cuota in cuotas_pendientes:
+        if clase in TIPOS_ABONO_CAPITAL:
+            yield cuota, Decimal('0'), False, Decimal('0')
+            continue
+        if clase != 'CUOTAS':
+            if monto_restante < cuota.valor_cuota:
+                break
+            yield cuota, cuota.valor_cuota, True, Decimal('0')
+            monto_restante -= cuota.valor_cuota
+            continue
         ya_pagado = cuota.monto_pagado or Decimal('0.00')
         restante_cuota = cuota.valor_cuota - ya_pagado
 
@@ -562,46 +592,27 @@ def _aplicar_pago_a_cuotas(credito, monto_pagado, pago=None):
             continue
 
         diferencia_redondeo = restante_cuota - monto_restante
-        tolerancia_redondeo = obtener_tolerancia_redondeo_pago_manual()
-        cerrar_por_tolerancia = (
-            monto_restante > Decimal('0.00')
-            and diferencia_redondeo > Decimal('0.00')
-            and diferencia_redondeo <= tolerancia_redondeo
-            and _pago_admite_tolerancia_redondeo(pago)
+        por_tolerancia = 0 < diferencia_redondeo <= tolerancia
+        yield cuota, monto_aplicado, monto_restante >= restante_cuota or por_tolerancia, (
+            diferencia_redondeo if por_tolerancia else Decimal('0')
         )
-
-        if monto_restante >= restante_cuota or cerrar_por_tolerancia:
-            if cerrar_por_tolerancia:
-                cuota.monto_pagado = ya_pagado + monto_restante
-                monto_restante = Decimal('0.00')
-            else:
-                cuota.monto_pagado = cuota.valor_cuota
-                monto_restante -= restante_cuota
-            cuota.pagada = True
-            cuota.fecha_pago = _fecha_aplicacion_pago(pago)
-            cuota.save(update_fields=['monto_pagado', 'pagada', 'fecha_pago'])
-            if cerrar_por_tolerancia:
-                _registrar_nota_cierre_por_tolerancia(
-                    pago,
-                    cuota,
-                    diferencia_redondeo,
-                )
-        else:
-            cuota.monto_pagado = ya_pagado + monto_restante
-            cuota.save(update_fields=['monto_pagado'])
-            monto_restante = Decimal('0.00')
-
-        aplicaciones_contables.append({
-            'credito': credito,
-            'cuota': cuota,
-            'monto_aplicado': monto_aplicado,
-        })
-
+        monto_restante -= monto_aplicado
         if monto_restante <= Decimal('0.00'):
             break
 
-    if pago is not None and aplicaciones_contables:
-        registrar_detalle_contable_pago(pago=pago, aplicaciones=aplicaciones_contables)
+
+def plan_pago_guardado(credito, monto, *, origen, metodo, clase='CUOTAS'):
+    plan = list(_recorrer_aplicacion(
+        credito, monto, tolera_redondeo=origen == HistorialPago.OrigenRegistro.REGISTRO_MANUAL_ADMIN,
+        clase=clase,
+    ))
+    if clase in ('NORMAL', 'MAYOR') and sum(fila[1] for fila in plan) < Decimal(monto):
+        # The legacy operation records the full payment even when it only settles complete installments.
+        siguiente = credito.tabla_amortizacion.filter(pagada=False).exclude(
+            pk__in=[fila[0].pk for fila in plan]).order_by('numero_cuota', 'pk').first()
+        if siguiente:
+            plan.append((siguiente, Decimal('0'), False, Decimal('0')))
+    return plan
 
 
 ORIGENES_RECONCILIACION_EXPLICITA = {
@@ -680,6 +691,7 @@ def reconciliar_pago_manual_por_tolerancia(pago, *, cuota=None, usuario=None):
     if cuota is None:
         raise ValidationError('Debe seleccionar una cuota individual.')
     # Sin joins: orden de locks explicito pago -> credito -> cuota.
+    breb_contencion.admitir_creditos([pago.credito_id])
     pago = HistorialPago.objects.select_for_update().get(pk=pago.pk)
     credito = Credito.objects.select_for_update().get(pk=pago.credito_id)
     cuota = CuotaAmortizacion.objects.select_for_update().get(pk=cuota.pk)
@@ -1482,12 +1494,32 @@ def registrar_pago_credito(
     notas='',
     wompi_intento=None,
     lote_pago=None,
+    reporte_breb=None,
+    grupo_conciliacion='',
+    huella_conciliacion='',
 ):
-    pago_existente = HistorialPago.objects.filter(referencia_pago=referencia_pago).first()
-    if pago_existente:
-        return pago_existente, False
+    from .services import breb_guard
 
+    guardado = estado == HistorialPago.EstadoPago.EXITOSO and breb_guard.libranza_guardada(credito)
+    huella = huella_conciliacion or (breb_guard.obtener_huella_pago(comprobante) if guardado else '')
+
+    def pago_previo():
+        existente = HistorialPago.objects.filter(referencia_pago=referencia_pago).first()
+        if guardado and existente and (existente.credito_id != credito.pk or existente.monto != Decimal(monto)
+                                      or existente.origen_registro != origen_registro):
+            raise ValidationError('La referencia ya está registrada para otra operación; no se aplicó dinero.')
+        return existente
+
+    existente = pago_previo()
+    if existente:
+        return existente, False
+
+    breb_contencion.admitir_creditos([credito.pk])
     credito = Credito.objects.select_for_update().get(pk=credito.pk)
+    if guardado:
+        existente = pago_previo()
+        if existente:
+            return existente, False
     if (
         estado == HistorialPago.EstadoPago.EXITOSO
         and credito.estado == Credito.EstadoCredito.PAGADO
@@ -1496,6 +1528,20 @@ def registrar_pago_credito(
             'El crédito ya se encuentra pagado y no permite registrar pagos manuales adicionales.'
         )
 
+    fecha_aplicacion = fecha_aplicacion or timezone.now()
+    operacion = None
+    autorizaciones = []
+    if estado == HistorialPago.EstadoPago.EXITOSO and breb_guard.libranza_guardada(credito):
+        grupo = f'breb:{reporte_breb.pk}' if reporte_breb else (
+            f'lote:{lote_pago.pk}' if lote_pago else grupo_conciliacion)
+        plan = plan_pago_guardado(credito, monto, origen=origen_registro, metodo=metodo_pago)
+        operacion = breb_guard.operacion_pago(
+            credito=credito, plan=plan, monto=monto,
+            referencia=reporte_breb.referencia_conciliada if reporte_breb else referencia_pago,
+            huella=reporte_breb.hash_comprobante if reporte_breb else huella, origen=origen_registro,
+            metodo=metodo_pago, usuario=usuario, fecha=fecha_aplicacion, grupo=grupo, reporte=reporte_breb,
+        )
+        autorizaciones = breb_guard.validar_guarda(operacion)
     pago, created = HistorialPago.objects.get_or_create(
         referencia_pago=referencia_pago,
         defaults={
@@ -1507,7 +1553,7 @@ def registrar_pago_credito(
             'empresa_origen': empresa,
             'registrado_por': usuario,
             'comprobante': comprobante,
-            'fecha_aplicacion': fecha_aplicacion or timezone.now(),
+            'fecha_aplicacion': fecha_aplicacion,
             'notas': notas or '',
             'wompi_intento': wompi_intento,
             'lote_pago': lote_pago,
@@ -1517,15 +1563,18 @@ def registrar_pago_credito(
         return pago, False
 
     if estado == HistorialPago.EstadoPago.EXITOSO:
-        actualizar_saldo_tras_pago(credito, monto, pago=pago)
+        actualizar_saldo_tras_pago(credito, monto, pago=pago, diferir_aviso_pago=operacion is not None)
         credito.refresh_from_db()
         if credito.estado != Credito.EstadoCredito.PAGADO:
             recalcular_credito_desde_tabla_amortizacion(
                 credito, persist=True, exigir_traza_parcial=origen_registro == HistorialPago.OrigenRegistro.REPORTE_BREB,
             )
-        if origen_registro == HistorialPago.OrigenRegistro.REPORTE_BREB:
+        if operacion is not None:
+            breb_guard.registrar_uso(pago, operacion, autorizaciones)
+        if operacion is not None or origen_registro == HistorialPago.OrigenRegistro.REPORTE_BREB:
             saldo_aplicado = credito.saldo_pendiente
-            transaction.on_commit(lambda: _notificar_pago_aplicado(credito, monto, saldo_aplicado))
+            importe_aplicado = Decimal(monto)
+            transaction.on_commit(lambda: _notificar_pago_aplicado(credito, importe_aplicado, saldo_aplicado))
     return pago, True
 
 
@@ -1615,6 +1664,8 @@ def crear_borrador_pagos_masivos_archivo(uploaded_file, empresa, usuario=None):
 
 
 def procesar_lote_pago_empresa(lote, usuario=None, comprobante=None, notas=''):
+    from .services.breb_guard import bloquear_transferencias, libranza_guardada, obtener_huella_pago
+
     pagos_exitosos = 0
     errores = []
     monto_total_aplicado = Decimal('0.00')
@@ -1633,7 +1684,9 @@ def procesar_lote_pago_empresa(lote, usuario=None, comprobante=None, notas=''):
         if errores_validacion:
             return pagos_exitosos, errores_validacion
 
+        huella_lote = obtener_huella_pago(comprobante)
         with transaction.atomic():
+            breb_contencion.admitir_creditos({p['credito_id'] for p in pagos_validos})
             if comprobante:
                 lote.comprobante = comprobante
             if notas:
@@ -1641,8 +1694,14 @@ def procesar_lote_pago_empresa(lote, usuario=None, comprobante=None, notas=''):
             lote.total_registros = len(pagos_validos)
             lote.save(update_fields=['comprobante', 'notas', 'total_registros'])
 
+            creditos = {c.pk: c for c in Credito.objects.select_for_update().filter(
+                pk__in={p['credito_id'] for p in pagos_validos},
+            ).order_by('pk')}
+            referencias = [p['referencia_pago'] for p in pagos_validos if libranza_guardada(creditos[p['credito_id']])]
+            if referencias:
+                bloquear_transferencias(referencias, [huella_lote])
             for pago_data in pagos_validos:
-                credito = Credito.objects.get(id=pago_data['credito_id'])
+                credito = creditos[pago_data['credito_id']]
                 registrar_pago_credito(
                     credito=credito,
                     monto=pago_data['monto'],
@@ -1654,6 +1713,7 @@ def procesar_lote_pago_empresa(lote, usuario=None, comprobante=None, notas=''):
                     fecha_aplicacion=pago_data['fecha_aplicacion'],
                     notas=pago_data['nota'] or notas or 'Pago aplicado desde la carga de pagos de la empresa.',
                     lote_pago=lote,
+                    huella_conciliacion=huella_lote,
                 )
                 pagos_exitosos += 1
                 monto_total_aplicado += pago_data['monto']
@@ -1663,6 +1723,8 @@ def procesar_lote_pago_empresa(lote, usuario=None, comprobante=None, notas=''):
             lote.errores_count = 0
             lote.estado = LotePagoEmpresa.EstadoLote.PROCESADO
             lote.save(update_fields=['checksum', 'pagos_aplicados', 'errores_count', 'estado'])
+    except breb_contencion.EscrituraContenida as exc:
+        return 0, exc.messages  # Leave the draft available for reconciliation.
     except Exception as e:
         logger.error(f"Error al procesar la carga de pagos {lote.id}: {e}")
         errores.append(f"Error inesperado al procesar la carga de pagos: {e}")
@@ -2476,7 +2538,9 @@ def aplicar_abono_credito(credito, monto_abono, tipo_abono, usuario, referencia_
         tuple: (HistorialPago, ReestructuracionCredito o None)
     """
     from .models import ReestructuracionCredito
+    from .services import breb_guard
 
+    breb_contencion.admitir_creditos([credito.pk])
     credito = Credito.objects.select_for_update().get(pk=credito.pk)
     monto_abono = _redondear_valor_monetario(monto_abono)
     if monto_abono <= Decimal('0.00'):
@@ -2488,6 +2552,17 @@ def aplicar_abono_credito(credito, monto_abono, tipo_abono, usuario, referencia_
 
     # Analizar el abono sobre la fila bloqueada dentro de la transacción.
     analisis = analizar_abono_credito(credito, monto_abono, tipo_abono)
+    operacion = None
+    autorizaciones = []
+    if breb_guard.libranza_guardada(credito):
+        plan = plan_pago_guardado(credito, monto_abono, origen=HistorialPago.OrigenRegistro.LEGACY,
+                                  metodo=HistorialPago.MetodoPago.NO_DEFINIDO, clase=tipo_abono)
+        operacion = breb_guard.operacion_pago(
+            credito=credito, plan=plan, monto=monto_abono, referencia=referencia_pago, huella='',
+            origen=HistorialPago.OrigenRegistro.LEGACY, metodo=HistorialPago.MetodoPago.NO_DEFINIDO,
+            usuario=usuario, fecha=timezone.now(), clase=tipo_abono,
+        )
+        autorizaciones = breb_guard.validar_guarda(operacion)
 
     # Crear el registro del pago
     pago = HistorialPago.objects.create(
@@ -2577,6 +2652,8 @@ def aplicar_abono_credito(credito, monto_abono, tipo_abono, usuario, referencia_
         f"Ahorro: ${analisis['ahorro_intereses']:,.0f}"
     )
 
+    if operacion is not None:
+        breb_guard.registrar_uso(pago, operacion, autorizaciones)
     return pago, reestructuracion
 
 
@@ -2617,34 +2694,19 @@ def _marcar_cuotas_pagadas(credito, monto_abono, pago):
         monto_abono (Decimal): Monto del abono
         pago: Instancia de HistorialPago
     """
-    monto_restante = monto_abono
-    cuotas_pendientes = credito.tabla_amortizacion.filter(pagada=False).order_by('numero_cuota')
     aplicaciones_contables = []
 
-    for cuota in cuotas_pendientes:
-        if monto_restante >= cuota.valor_cuota:
-            # Marcar cuota como pagada
-            cuota.pagada = True
-            cuota.fecha_pago = timezone.now()
-            cuota.monto_pagado = cuota.valor_cuota
-            cuota.save()
-
-            monto_restante -= cuota.valor_cuota
-            aplicaciones_contables.append({
-                'credito': credito,
-                'cuota': cuota,
-                'monto_aplicado': cuota.valor_cuota,
-            })
-
-            # Actualizar el desglose del pago
-            if pago.capital_abonado is None:
-                pago.capital_abonado = Decimal('0.00')
-                pago.intereses_pagados = Decimal('0.00')
-
-            pago.capital_abonado += cuota.capital_a_pagar
-            pago.intereses_pagados += cuota.interes_a_pagar
-        else:
-            break
+    for cuota, monto_aplicado, _, _ in _recorrer_aplicacion(credito, monto_abono, clase='NORMAL'):
+        cuota.pagada = True
+        cuota.fecha_pago = timezone.now()
+        cuota.monto_pagado = cuota.valor_cuota
+        cuota.save()
+        aplicaciones_contables.append({'credito': credito, 'cuota': cuota, 'monto_aplicado': monto_aplicado})
+        if pago.capital_abonado is None:
+            pago.capital_abonado = Decimal('0.00')
+            pago.intereses_pagados = Decimal('0.00')
+        pago.capital_abonado += cuota.capital_a_pagar
+        pago.intereses_pagados += cuota.interes_a_pagar
 
     if aplicaciones_contables:
         registrar_detalle_contable_pago(pago=pago, aplicaciones=aplicaciones_contables)
