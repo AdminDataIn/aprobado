@@ -11,6 +11,7 @@ from django.shortcuts import redirect, get_object_or_404
 from django.utils.html import format_html
 from django.template.response import TemplateResponse
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
 from django.http import FileResponse, Http404
 import mimetypes
 from pathlib import Path
@@ -79,10 +80,18 @@ class CreditoLibranzaInline(DocumentosPrivadosAdminMixin, admin.StackedInline):
     verbose_name_plural = 'Detalle de Libranza'
     fk_name = 'credito'
 
-    def formfield_for_dbfield(self, db_field, request, **kwargs):
-        if db_field.name in {'cedula_frontal', 'cedula_trasera'}:
-            kwargs['widget'] = forms.FileInput
-        return super().formfield_for_dbfield(db_field, request, **kwargs)
+    fields = tuple(f.name for f in CreditoLibranza._meta.fields if not f.primary_key and f.name != 'credito')
+    readonly_fields = fields
+    extra = 0
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(OrigenCreditoPrestador)
@@ -145,7 +154,7 @@ class CreditoAdmin(admin.ModelAdmin):
     inlines = [] #! Inlines se determinan dinámicamente
 
     def has_change_permission(self, request, obj=None):
-        if hasattr(request.user, 'perfil_pagador'):
+        if hasattr(request.user, 'perfil_pagador') or (obj and obj.linea == Credito.LineaCredito.LIBRANZA):
             return False
         return super().has_change_permission(request, obj)
 
@@ -156,7 +165,24 @@ class CreditoAdmin(admin.ModelAdmin):
         return not hasattr(request.user, 'perfil_pagador') and super().has_add_permission(request)
 
     def has_delete_permission(self, request, obj=None):
+        if obj and obj.linea == Credito.LineaCredito.LIBRANZA:
+            return False
         return not hasattr(request.user, 'perfil_pagador') and super().has_delete_permission(request, obj)
+
+    def delete_model(self, request, obj):
+        if not self.has_delete_permission(request, obj):
+            raise PermissionDenied
+        super().delete_model(request, obj)
+
+    def delete_queryset(self, request, queryset):
+        if not self.has_delete_permission(request):
+            raise PermissionDenied
+        # Freeze exactly the selected credits; never partially delete a mixed selection.
+        with transaction.atomic(using=queryset.db):
+            selected = list(queryset.select_for_update(of=('self',)).order_by('pk').values_list('pk', 'linea'))
+            if any(linea == Credito.LineaCredito.LIBRANZA for _, linea in selected):
+                raise PermissionDenied
+            super().delete_queryset(request, queryset.filter(pk__in=[pk for pk, _ in selected]))
 
     @admin.action(description='Anular por error de datos', permissions=['change'])
     def anular_por_error_datos(self, request, queryset):
@@ -230,6 +256,8 @@ class CreditoAdmin(admin.ModelAdmin):
         """
         Lógica de negocio al aprobar un crédito de emprendimiento.
         """
+        if not change and (obj.linea not in Credito.LineaCredito.values or not obj.usuario_id):
+            raise PermissionDenied('El alta requiere una originacion valida.')
         if obj.linea == Credito.LineaCredito.LIBRANZA:
             if not change or form.changed_data:
                 raise PermissionDenied('La cabecera de Libranza solo se modifica por los servicios del Core.')

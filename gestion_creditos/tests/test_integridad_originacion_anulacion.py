@@ -94,6 +94,64 @@ class IntegridadFixture:
 
 
 class IntegridadOriginacionAnulacionTests(IntegridadFixture, TestCase):
+    def admin_creditos_superusuario(self):
+        from django.contrib import admin
+        self.actor.is_superuser = True
+        self.actor.save(update_fields=['is_superuser'])
+        request = RequestFactory().get('/')
+        request.user = self.actor
+        return admin.site._registry[Credito], request
+
+    def test_detalle_libranza_solo_consulta_y_anulacion_disponible(self):
+        ma, req = self.admin_creditos_superusuario()
+        self.assertTrue(ma.has_view_permission(req, self.credito))
+        self.assertFalse(ma.has_change_permission(req, self.credito))
+        self.assertIn('anular_por_error_datos', ma.get_actions(req))
+        inline, = ma.get_inline_instances(req, self.credito)
+        self.assertTrue(inline.has_view_permission(req, self.credito))
+        self.assertFalse(inline.has_add_permission(req, self.credito))
+        self.assertFalse(inline.has_change_permission(req, self.credito))
+        self.assertFalse(inline.has_delete_permission(req, self.credito))
+        self.assertNotIn('ingresos_mensuales', inline.get_formset(req, self.credito).form.base_fields)
+        self.client.force_login(self.actor)
+        url = reverse('admin:gestion_creditos_credito_change', args=[self.credito.pk])
+        detalle = self.credito.detalle_libranza
+        detalle.certificado_bancario = 'credito_libranza/certificados_bancarios/sintetico.pdf'
+        detalle.save(update_fields=['certificado_bancario'])
+        from gestion_creditos.services.documentos_privados import url_documento
+        respuesta = self.client.get(url)
+        self.assertContains(respuesta, url_documento(detalle.certificado_bancario))
+        self.assertNotContains(respuesta, detalle.certificado_bancario.name)
+        self.assertEqual(self.client.post(url, {}).status_code, 403)
+
+    def test_borrado_individual_libranza_denegado_antes_de_eliminar(self):
+        ma, req = self.admin_creditos_superusuario()
+        self.assertFalse(ma.has_delete_permission(req, self.credito))
+        with self.assertRaises(PermissionDenied):
+            ma.delete_model(req, self.credito)
+        self.client.force_login(self.actor)
+        self.assertEqual(self.client.get(reverse('admin:gestion_creditos_credito_delete',
+                                                  args=[self.credito.pk])).status_code, 403)
+
+    def test_borrado_mixto_atomico_y_otro_producto_conserva_permisos(self):
+        ma, req = self.admin_creditos_superusuario()
+        otro = Credito.objects.create(usuario=self.usuario, linea=Credito.LineaCredito.EMPRENDIMIENTO,
+                                      monto_solicitado=100000, plazo_solicitado=2)
+        qs = Credito.objects.filter(pk__in=[self.credito.pk, otro.pk])
+        with self.assertRaises(PermissionDenied):
+            ma.delete_queryset(req, qs)
+        self.assertEqual(qs.count(), 2)
+        self.assertTrue(ma.has_change_permission(req, otro))
+        self.assertTrue(ma.has_delete_permission(req, otro))
+        ma.delete_queryset(req, qs.filter(pk=otro.pk))
+        self.assertEqual(list(qs.values_list('pk', flat=True)), [self.credito.pk])
+
+    def test_alta_directa_libranza_o_sin_origen_no_guarda(self):
+        ma, req = self.admin_creditos_superusuario()
+        for linea in ('', Credito.LineaCredito.LIBRANZA):
+            with self.subTest(linea=linea), self.assertRaises(PermissionDenied), self.assertNumQueries(0):
+                ma.save_model(req, Credito(usuario=self.usuario, linea=linea), None, False)
+
     def test_cabecera_libranza_solo_lectura_incluso_operador_universal(self):
         from django.contrib import admin
         from types import SimpleNamespace
