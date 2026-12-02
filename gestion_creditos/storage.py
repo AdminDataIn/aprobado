@@ -34,6 +34,14 @@ class PrivateDocumentStorage(FileSystemStorage):
 private_document_storage = PrivateDocumentStorage()
 
 
+class CertificadoPrestadorStorage(PrivateDocumentStorage):
+    file_permissions_mode = 0o600
+    directory_permissions_mode = 0o700
+
+
+certificado_prestador_storage = CertificadoPrestadorStorage()
+
+
 @deconstructible
 class DocumentosSolicitudStorage(Storage):
     """Lee referencias legacy sin moverlas; escribe cedulas nuevas en privado."""
@@ -41,12 +49,16 @@ class DocumentosSolicitudStorage(Storage):
     prefix = 'identidad/'
 
     def _backend(self, name):
+        if name.startswith('certificados_prestador/'):
+            return certificado_prestador_storage
         return private_document_storage if name.startswith(self.prefix) else default_storage
 
     def _open(self, name, mode='rb'):
         return self._backend(name).open(name, mode)
 
     def _save(self, name, content):
+        if name.startswith('certificados_prestador/'):
+            return certificado_prestador_storage.save(name, content)
         identidad = name.startswith(self.prefix) or '/cedulas/' in name or Path(name).stem.startswith('CEDULA_')
         if identidad:
             name = f'{self.prefix}{uuid.uuid4().hex}{Path(name).suffix.lower()}'

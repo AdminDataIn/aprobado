@@ -1,4 +1,5 @@
 from django.db import transaction
+from django.core.exceptions import PermissionDenied
 
 from contractors.models import (
     ContractorApplication,
@@ -19,6 +20,10 @@ def guardar_documento_prestador(
     *, solicitud, tipo_documento, archivo, usuario, metadata_captura=None,
     invalidar_evaluacion=True,
 ):
+    if tipo_documento == ContractorApplicationDocument.TipoDocumento.CERTIFICADO_BANCARIO and (
+        not usuario.is_authenticated or solicitud.usuario_id != usuario.pk
+    ):
+        raise PermissionDenied
     bloquear_solicitud_activa(solicitud.pk)
     debe_versionar = (
         invalidar_evaluacion
@@ -78,7 +83,8 @@ def guardar_documento_prestador(
         and archivo_anterior and not archivo_anterior.startswith('identidad/')
     )
     # La adopcion del storage privado no elimina evidencia de identidad legacy.
-    if archivo_anterior and archivo_anterior != documento.archivo.name and not identidad_legacy:
+    if (archivo_anterior and archivo_anterior != documento.archivo.name and not identidad_legacy
+            and tipo_documento != ContractorApplicationDocument.TipoDocumento.CERTIFICADO_BANCARIO):
         transaction.on_commit(lambda: storage.delete(archivo_anterior))
     return documento
 

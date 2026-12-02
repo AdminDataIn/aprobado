@@ -201,6 +201,7 @@
               {{ form.certificado_bancario }}
               <button type="button" class="document-action-button file-select-button open-file-btn" data-target="id_certificado_bancario">Seleccionar archivo</button>
               {{ form.certificado_bancario.errors }}
+              {% if form.autoriza_apertura_pdf %}<label>{{ form.autoriza_apertura_pdf }} {{ form.autoriza_apertura_pdf.label }}</label>{% endif %}
               <div class="document-compact-status" id="id_certificado_bancario_status">
                 <span class="status-icon">i</span>
                 <span class="status-value">Sin cargar</span>

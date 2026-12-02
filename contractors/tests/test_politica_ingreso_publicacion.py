@@ -9,6 +9,7 @@ from dateutil.relativedelta import relativedelta
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.exceptions import PermissionDenied, ValidationError
+from contractors.tests.pdf_bancario_fixture import pdf_sintetico
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.core.management.base import CommandError
@@ -102,7 +103,7 @@ class PoliticaIngresoPublicacionTest(FixturePipelineFinanciero, TestCase):
         for tipo in ContractorApplicationDocument.TipoDocumento.values:
             ContractorApplicationDocument.objects.create(
                 solicitud=solicitud, tipo_documento=tipo, uploaded_by=self.usuario,
-                archivo=SimpleUploadedFile(f'{tipo}.pdf', contenido, content_type='application/pdf'),
+                archivo=SimpleUploadedFile(f'{tipo}.pdf', pdf_sintetico() if tipo == 'CERTIFICADO_BANCARIO' else contenido, content_type='application/pdf'),
                 metadata_captura={'source': 'capture'},
             )
         registrar_autorizacion_datacredito_desde_solicitud(solicitud, usuario=self.usuario)

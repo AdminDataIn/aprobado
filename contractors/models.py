@@ -1,7 +1,10 @@
 from decimal import Decimal
+from hashlib import sha256
 from pathlib import Path
+from uuid import uuid4
 
 from django.conf import settings
+from django.core.files.base import ContentFile
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, transaction
@@ -1911,6 +1914,8 @@ class BandaScorePrestador(models.Model):
 
 
 def ruta_documento_prestador(instance, filename):
+    if instance.tipo_documento == 'CERTIFICADO_BANCARIO':
+        return f'certificados_prestador/{instance.solicitud_id}/{uuid4().hex}.pdf'
     extension = Path(filename or '').suffix.lower()
     return f'prestadores/solicitudes/{instance.solicitud_id}/{instance.tipo_documento}{extension}'
 
@@ -1955,6 +1960,12 @@ class ContractorApplicationDocument(models.Model):
     def clean(self):
         super().clean()
         nombre = (getattr(self.archivo, 'name', '') or '').lower()
+        if self.tipo_documento == self.TipoDocumento.CERTIFICADO_BANCARIO and self.archivo and not self.archivo._committed:
+            try:
+                self._preparar_bancario()
+            except ValidationError as exc:
+                raise ValidationError({'archivo': exc}) from None
+            nombre = self.archivo.name
         extension = Path(nombre).suffix
         if self.tipo_documento in {
             self.TipoDocumento.CONTRATO,
@@ -1968,6 +1979,58 @@ class ContractorApplicationDocument(models.Model):
             raise ValidationError({'archivo': 'Captura una imagen valida de la cedula.'})
         if self.archivo and self.archivo.size > 8 * 1024 * 1024:
             raise ValidationError({'archivo': 'El documento no debe superar 8MB.'})
+
+    def _preparar_bancario(self):
+        from contractors.services.pdf_bancario import preparar
+        preparado = preparar(self.archivo.file)
+        if preparado.derivado and (
+            preparado.autorizante_id != self.uploaded_by_id or self.solicitud.usuario_id != self.uploaded_by_id
+        ):
+            raise ValidationError('Carga una versión PDF desbloqueada.')
+        self.archivo = preparado
+        return preparado
+
+    def save(self, *args, **kwargs):
+        if (self.tipo_documento != self.TipoDocumento.CERTIFICADO_BANCARIO or not self.archivo
+                or self.archivo._committed or
+                (kwargs.get('update_fields') is not None and 'archivo' not in kwargs['update_fields'])):
+            return super().save(*args, **kwargs)
+        preparado = self._preparar_bancario()
+        from contractors.services.pdf_bancario import custodia_carga, registrar_archivo_nuevo
+        with custodia_carga(), transaction.atomic():
+            previa = (type(self).objects.select_for_update().filter(pk=self.pk, tipo_documento=self.tipo_documento)
+                      .values_list('archivo', flat=True).first()) if self.pk else ''
+            # Allocate the immutable name via the existing FileField, before the DB write.
+            self.archivo.save(preparado.name, preparado, save=False)
+            registrar_archivo_nuevo('ruta_original', self.archivo.name)
+            ruta_derivado = ''
+            if preparado.derivado:
+                ruta_derivado = self.archivo.storage.save(
+                    self.archivo.name[:-4] + '.procesamiento.pdf', ContentFile(preparado.derivado))
+                registrar_archivo_nuevo('ruta_derivado', ruta_derivado)
+            super().save(*args, **kwargs)
+            VersionCertificadoBancario.objects.create(
+                documento=self, ruta_original=self.archivo.name, hash_original=preparado.sha256,
+                ruta_previa=previa or '',
+                cargado_por_id=self.uploaded_by_id, autorizante_id=preparado.autorizante_id,
+                metodo='APERTURA_TITULAR_V1' if preparado.derivado else 'PDF_SIN_CIFRAR',
+                hash_derivado=sha256(preparado.derivado).hexdigest() if preparado.derivado else '',
+                ruta_derivado=ruta_derivado,
+            )
+
+
+class VersionCertificadoBancario(models.Model):
+    """Private processing copy; never substitutes the downloadable original."""
+    documento = models.ForeignKey(ContractorApplicationDocument, on_delete=models.PROTECT, related_name='versiones_bancarias')
+    ruta_original = models.CharField(max_length=255, unique=True)
+    ruta_previa = models.CharField(max_length=255, blank=True)
+    hash_original = models.CharField(max_length=64)
+    metodo = models.CharField(max_length=32)
+    hash_derivado = models.CharField(max_length=64, blank=True)
+    ruta_derivado = models.CharField(max_length=255, blank=True)
+    cargado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    autorizante = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name='+')
+    creado_en = models.DateTimeField(auto_now_add=True)
 
 
 DOCUMENTOS_OBLIGATORIOS_PRESTADOR = (

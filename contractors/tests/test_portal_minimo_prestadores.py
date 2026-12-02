@@ -39,6 +39,7 @@ from contractors.services.predecision import (
 )
 from gestion_creditos.models import Credito, CreditoLibranza, Empresa
 from gestion_creditos.tests.captura_fixtures import sesion_finalizada
+from contractors.tests.pdf_bancario_fixture import pdf_sintetico
 
 
 @override_settings(
@@ -378,7 +379,7 @@ class PortalMinimoPrestadoresTest(TestCase):
         payload = self._payload_solicitud()
         payload.update({
             'sesion_documental_id': str(sesion_finalizada(self.usuario, 'PRESTADORES').pk),
-            'certificado_bancario': SimpleUploadedFile('certificado.pdf', b'%PDF-1.4', content_type='application/pdf'),
+            'certificado_bancario': SimpleUploadedFile('certificado.pdf', pdf_sintetico(), content_type='application/pdf'),
             'contrato_actual': SimpleUploadedFile('contrato.pdf', b'%PDF-1.4 sin analizar', content_type='application/pdf'),
         })
 
@@ -2252,7 +2253,7 @@ class PortalMinimoPrestadoresTest(TestCase):
         else:
             payload.update(
                 sesion_documental_id=str(sesion_finalizada(self.usuario, 'PRESTADORES').pk),
-                certificado_bancario=SimpleUploadedFile('banco.pdf', b'%PDF-1.4 sintetico',
+                certificado_bancario=SimpleUploadedFile('banco.pdf', pdf_sintetico(),
                                                         content_type='application/pdf'))
         return payload
 
@@ -2437,7 +2438,7 @@ class PortalMinimoPrestadoresTest(TestCase):
         payload.update({campo:e['valor'] for campo,e in resultado['campos_extraidos'].items() if e['editable'] and e['encontrado']})
         payload.update({
             'sesion_documental_id': str(sesion_finalizada(self.usuario, 'PRESTADORES').pk),
-            'certificado_bancario': SimpleUploadedFile('banco.pdf', b'%PDF-1.4 banco', content_type='application/pdf'),
+            'certificado_bancario': SimpleUploadedFile('banco.pdf', pdf_sintetico(), content_type='application/pdf'),
             'contrato_actual': SimpleUploadedFile('contrato.pdf', contenido, content_type='application/pdf'),
         })
         return payload
@@ -2614,7 +2615,7 @@ class PortalMinimoPrestadoresTest(TestCase):
         payload = self._payload_solicitud()
         payload.update({
             'sesion_documental_id': str(sesion_finalizada(self.usuario, 'PRESTADORES', solicitud).pk),
-            'certificado_bancario': SimpleUploadedFile('certificado.pdf', b'%PDF-1.4 certificado', content_type='application/pdf'),
+            'certificado_bancario': SimpleUploadedFile('certificado.pdf', pdf_sintetico(), content_type='application/pdf'),
             'contrato_actual': SimpleUploadedFile('contrato.pdf', contenido_contrato, content_type='application/pdf'),
         })
         return payload
@@ -2669,6 +2670,8 @@ class PortalMinimoPrestadoresTest(TestCase):
         )
 
     def _cargar_documento(self, solicitud, tipo_documento, nombre, contenido=b'%PDF-1.4 documento'):
+        if tipo_documento == 'CERTIFICADO_BANCARIO' and contenido == b'%PDF-1.4 documento':
+            contenido = pdf_sintetico()
         return self.client.post(
             f'/solicitud/{solicitud.id}/documentos/',
             {

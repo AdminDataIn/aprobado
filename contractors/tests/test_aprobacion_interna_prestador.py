@@ -9,6 +9,7 @@ from dateutil.relativedelta import relativedelta
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.exceptions import PermissionDenied, ValidationError
+from contractors.tests.pdf_bancario_fixture import pdf_sintetico
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, connection
 from django.test import TestCase, override_settings
@@ -1750,7 +1751,7 @@ class AprobacionInternaPrestadorTest(TestCase):
             ContractorApplicationDocument.objects.create(
                 solicitud=solicitud,
                 tipo_documento=tipo,
-                archivo=SimpleUploadedFile(f'{tipo}{extension}', b'data'),
+                archivo=SimpleUploadedFile(f'{tipo}{extension}', pdf_sintetico() if tipo == 'CERTIFICADO_BANCARIO' else b'data'),
                 uploaded_by=self.solicitante,
                 metadata_captura={'source': 'camera'} if tipo.startswith('CEDULA') else {},
             )

@@ -8,6 +8,7 @@ from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.exceptions import PermissionDenied
+from contractors.tests.pdf_bancario_fixture import pdf_sintetico
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.db import connection
@@ -476,7 +477,7 @@ class EvaluacionFormalPrestadorV2Test(TestCase):
             ContractorApplicationDocument.objects.create(
                 solicitud=solicitud,
                 tipo_documento=tipo,
-                archivo=SimpleUploadedFile(f'{tipo}{extension}', b'data'),
+                archivo=SimpleUploadedFile(f'{tipo}{extension}', pdf_sintetico() if tipo == 'CERTIFICADO_BANCARIO' else b'data'),
                 uploaded_by=self.usuario,
                 metadata_captura={'source': 'camera'} if tipo.startswith('CEDULA') else {},
             )

@@ -45,6 +45,7 @@ from contractors.validators import documento_numerico
 from contractors.services.reconciliacion_contractual import confirmar_reconciliacion, reconciliar, saldo_es_derivado
 from contractors.services.extraccion_campos import ESQUEMA
 from contractors.services.continuidad_solicitud import bloquear_solicitante, solicitud_en_proceso
+from contractors.services.pdf_bancario import LISTO as CERTIFICADO_LISTO, custodia_carga
 from contractors.services.solicitud import (
     actualizar_estado_documental,
     guardar_documento_prestador,
@@ -405,6 +406,7 @@ def _contexto_continuidad_solicitud(request, form, solicitud, *, paso_error_gene
 
 
 @login_required
+@custodia_carga()
 @transaction.atomic
 def solicitar_prestador_view(request):
     solicitud_id = request.POST.get('solicitud_id') or request.GET.get('solicitud_id')
@@ -631,6 +633,7 @@ def consentimiento_centrales_prestador_view(request, solicitud_id):
 
 
 @login_required
+@custodia_carga()
 @transaction.atomic
 def documentos_prestador_view(request, solicitud_id):
     if request.method == 'POST':
@@ -641,7 +644,7 @@ def documentos_prestador_view(request, solicitud_id):
         if solicitud_en_proceso(request.user, excluir=solicitud.pk):
             messages.error(request, 'Ya tienes otra solicitud en proceso. Este registro permanece disponible para consulta.')
             return redirect('contractors:mi_credito')
-        form = DocumentoPrestadorForm(request.POST, request.FILES)
+        form = DocumentoPrestadorForm(request.POST, request.FILES, solicitud=solicitud, usuario=request.user)
         valido = form.is_valid()
         if request.POST.get('tipo_documento') in {'CEDULA_FRONTAL', 'CEDULA_TRASERA'}:
             form.add_error(None, 'Reemplaza la cedula desde la sesion documental de la solicitud.')
@@ -654,7 +657,8 @@ def documentos_prestador_view(request, solicitud_id):
                 usuario=request.user,
             )
             actualizar_estado_documental(solicitud)
-            messages.success(request, 'Documento cargado correctamente.')
+            messages.success(request, CERTIFICADO_LISTO if form.cleaned_data['tipo_documento'] == 'CERTIFICADO_BANCARIO'
+                             else 'Documento cargado correctamente.')
             return redirect('contractors:documentos', solicitud_id=solicitud.id)
     else:
         form = DocumentoPrestadorForm()
@@ -972,6 +976,7 @@ def condiciones_solicitud_prestador_view(request, solicitud_id):
 
 
 @login_required
+@custodia_carga()
 def atender_subsanacion_prestador_view(request, solicitud_id, requerimiento_id):
     try:
         requerimiento = (

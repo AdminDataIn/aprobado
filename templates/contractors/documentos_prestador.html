@@ -86,6 +86,7 @@
               {% endif %}
 
               <form method="post" enctype="multipart/form-data" class="cp-upload-form">
+                {% if item.tipo == 'CERTIFICADO_BANCARIO' and form.autoriza_apertura_pdf %}<label>{{ form.autoriza_apertura_pdf }} {{ form.autoriza_apertura_pdf.label }}</label>{% endif %}
                 {% csrf_token %}
                 <input type="hidden" name="tipo_documento" value="{{ item.tipo }}">
                 <input

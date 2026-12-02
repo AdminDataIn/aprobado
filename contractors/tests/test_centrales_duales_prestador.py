@@ -4,6 +4,7 @@ from io import StringIO
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from contractors.tests.pdf_bancario_fixture import pdf_sintetico
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.core.management.base import CommandError
@@ -516,7 +517,7 @@ class CentralesDualesPrestadorTest(TestCase):
             ContractorApplicationDocument.objects.create(
                 solicitud=solicitud,
                 tipo_documento=tipo,
-                archivo=SimpleUploadedFile(f'{tipo}{extension}', b'data'),
+                archivo=SimpleUploadedFile(f'{tipo}{extension}', pdf_sintetico() if tipo == 'CERTIFICADO_BANCARIO' else b'data'),
                 uploaded_by=self.usuario,
                 metadata_captura={'source': 'capture'} if tipo.startswith('CEDULA') else {},
             )

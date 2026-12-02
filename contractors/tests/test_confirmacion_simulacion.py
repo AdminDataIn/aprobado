@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
+from contractors.tests.pdf_bancario_fixture import pdf_sintetico
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import close_old_connections, connection, connections
 from django.test import Client, TestCase, TransactionTestCase, override_settings
@@ -54,7 +55,7 @@ class FixtureConfirmacion:
         for tipo in DOCUMENTOS_OBLIGATORIOS_PRESTADOR:
             ContractorApplicationDocument.objects.create(
                 solicitud=self.solicitud, tipo_documento=tipo, uploaded_by=self.usuario,
-                archivo=SimpleUploadedFile('sintetico.pdf', b'%PDF-1.4 synthetic confirmation'),
+                archivo=SimpleUploadedFile('sintetico.pdf', pdf_sintetico() if tipo == 'CERTIFICADO_BANCARIO' else b'%PDF-1.4 synthetic confirmation'),
             )
         self.payload = {'solicitud_id': self.solicitud.pk, 'monto': '3000000', 'plazo_meses': '4'}
         self.client.force_login(self.usuario)

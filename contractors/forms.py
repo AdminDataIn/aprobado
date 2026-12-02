@@ -2,6 +2,8 @@ from decimal import Decimal, InvalidOperation
 import re
 
 from django import forms
+from django.conf import settings
+from contractors.services.pdf_bancario import preparar as preparar_certificado
 from gestion_creditos.document_widgets import DocumentoPrivadoInput
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -21,6 +23,22 @@ from contractors.services.autorizacion_datacredito import (
     crear_confirmacion_consentimiento, obtener_configuracion_autorizacion_datacredito,
     validar_confirmacion_consentimiento,
 )
+
+
+def agregar_opcion_pdf(form):
+    if settings.PRESTADORES_PDF4F_APERTURA_AUTORIZADA:
+        form.fields['autoriza_apertura_pdf'] = forms.BooleanField(required=False, label=(
+            'Autorizo un solo intento con mi número de documento para abrir este certificado protegido.'
+        ))
+
+
+def limpiar_certificado(form, datos, campo, numero, actor_id):
+    if datos.get(campo):
+        try:
+            datos[campo] = preparar_certificado(datos[campo], numero=numero, actor_id=actor_id,
+                                                aceptado=datos.get('autoriza_apertura_pdf') is True)
+        except ValidationError as exc:
+            form.add_error(campo, exc)
 
 
 class ConsentimientoCentralesMixin:
@@ -399,6 +417,7 @@ class SolicitudPrestadorForm(ConsentimientoCentralesMixin, forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.metadata_contractual = getattr(self, 'metadata_contractual', {})
+        agregar_opcion_pdf(self)
         self.fields['empresa'].widget = EmpresaSolicitudSelect(attrs={'class': 'campo'}, solicitud=self.instance)
         self.fields['empresa'].queryset = Empresa.objects.filter(
             convenio_activo=True,
@@ -439,6 +458,8 @@ class SolicitudPrestadorForm(ConsentimientoCentralesMixin, forms.ModelForm):
             if campo in cleaned_data:
                 self.data[campo] = cleaned_data[campo]
         validar_campos_personales(self, cleaned_data)
+        limpiar_certificado(self, cleaned_data, 'certificado_bancario', cleaned_data.get('numero_documento'),
+                            getattr(self.usuario_consentimiento, 'pk', None))
         fecha_fin = cleaned_data.get('fecha_fin_contrato')
         duracion_meses = cleaned_data.get('duracion_contrato_meses')
         valor_total = cleaned_data.get('valor_total_contrato')
@@ -496,7 +517,7 @@ class SolicitudPrestadorForm(ConsentimientoCentralesMixin, forms.ModelForm):
                 and self.instance.pk
                 and self.instance.documentos.filter(tipo_documento=tipo_documento).exists()
             )
-            if not archivo and not existe:
+            if not archivo and not existe and campo not in self.errors:
                 self.add_error(campo, self.fields[campo].error_messages['required'])
             if archivo and archivo.size > 8 * 1024 * 1024:
                 self.add_error(campo, 'El documento no debe superar 8MB.')
@@ -505,6 +526,14 @@ class SolicitudPrestadorForm(ConsentimientoCentralesMixin, forms.ModelForm):
 
 
 class DocumentoPrestadorForm(forms.ModelForm):
+    def __init__(self, *args, solicitud=None, usuario=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.solicitud_pdf = solicitud
+        if solicitud and usuario:
+            self.instance.solicitud = solicitud
+            self.instance.uploaded_by = usuario
+        agregar_opcion_pdf(self)
+
     class Meta:
         model = ContractorApplicationDocument
         fields = ['tipo_documento', 'archivo']
@@ -519,6 +548,10 @@ class DocumentoPrestadorForm(forms.ModelForm):
 
     def clean(self):
         cleaned_data = super().clean()
+        if cleaned_data.get('tipo_documento') == ContractorApplicationDocument.TipoDocumento.CERTIFICADO_BANCARIO:
+            limpiar_certificado(self, cleaned_data, 'archivo', getattr(self.solicitud_pdf, 'numero_documento', ''),
+                                self.instance.uploaded_by_id)
+            return cleaned_data
         documento = ContractorApplicationDocument(
             tipo_documento=cleaned_data.get('tipo_documento'),
             archivo=cleaned_data.get('archivo'),
@@ -685,6 +718,9 @@ class AtenderSubsanacionPrestadorForm(forms.Form):
     def clean(self):
         cleaned = super().clean()
         validar_campos_personales(self, cleaned)
+        if self.requerimiento.tipo == RequerimientoSubsanacionPrestador.Tipo.CERTIFICACION_BANCARIA:
+            solicitud = self.requerimiento.solicitud
+            limpiar_certificado(self, cleaned, 'archivo', solicitud.numero_documento, solicitud.usuario_id)
         return cleaned
 
     def __init__(self, *args, requerimiento, **kwargs):
@@ -704,6 +740,7 @@ class AtenderSubsanacionPrestadorForm(forms.Form):
         elif tipo == RequerimientoSubsanacionPrestador.Tipo.DOCUMENTO_IDENTIDAD:
             self.fields['sesion_documental_id'] = forms.UUIDField(widget=forms.HiddenInput)
         elif tipo == RequerimientoSubsanacionPrestador.Tipo.CERTIFICACION_BANCARIA:
+            agregar_opcion_pdf(self)
             self.fields['archivo'] = forms.FileField(
                 label='Certificacion bancaria en PDF',
                 widget=forms.FileInput(attrs={'accept': 'application/pdf'}),
