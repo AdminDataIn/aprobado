@@ -548,7 +548,9 @@ DataCredito, fraude, comentarios internos, tokens ni payloads externos.
 - Los destinatarios son usuarios activos con `PerfilPagador.es_pagador=True` de la
   misma empresa y correo configurado. Nunca se usa el correo libre del solicitante.
 - La transaccion corta marca `ENVIANDO` e incrementa el intento. El correo se envia
-  fuera del bloque y otra transaccion registra `ENVIADA` o `ERROR_CONTROLADO`.
+  despues del commit, por destinatario. `ENVIADA` solo indica aceptacion del canal.
+  Un timeout, reserva sin terminar o error historico ambiguo bloquea el reenvio.
+  Ver la [matriz y reglas de conciliacion NOTIF](PRESTADORES_NOTIF_RELEASE.md).
 - Solo se persisten HMAC del correo y una version enmascarada de cada destinatario.
 - Un pagador autenticado, de la empresa correcta y con permiso explicito puede
   confirmar recepcion y luego marcar la novedad como gestionada. Ambas acciones son

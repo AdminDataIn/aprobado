@@ -164,6 +164,11 @@ def gestionar_cambio_estado_credito(
         usuario_modificacion=usuario_modificacion,
         clave_idempotencia=clave_idempotencia,
     )
+    if hasattr(credito, 'origen_prestador'):
+        from contractors.services.aviso_estado import programar_aviso_estado
+        logger.info('Transicion Prestadores: historial=%s estado=%s', historial.pk, nuevo_estado)
+        programar_aviso_estado(historial)
+        return historial
     logger.info(f"Crédito {credito.id} cambió de {estado_anterior} a {nuevo_estado}. Motivo: {motivo}")
 
     # Enviar notificación por email al cliente

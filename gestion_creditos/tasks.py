@@ -258,7 +258,7 @@ def enviar_alertas_mora_task():
 
 
 @shared_task(name='gestion_creditos.tasks.enviar_notificacion_cambio_estado_async')
-def enviar_notificacion_cambio_estado_async(credito_id, nuevo_estado, motivo=""):
+def enviar_notificacion_cambio_estado_async(credito_id, nuevo_estado, motivo="", *, historial_id=None):
     """
     Tarea asíncrona para enviar notificación de cambio de estado.
 
@@ -273,6 +273,13 @@ def enviar_notificacion_cambio_estado_async(credito_id, nuevo_estado, motivo="")
     Returns:
         dict: Resultado de la ejecución
     """
+    if historial_id is not None:
+        from contractors.services.aviso_estado import procesar_aviso_estado
+        try:
+            return {'status': procesar_aviso_estado(historial_id, credito_id, nuevo_estado)}
+        except Exception:
+            logger.error('Aviso Prestadores requiere conciliacion: historial=%s', historial_id)
+            return {'status': 'REQUIERE_CONCILIACION'}
     try:
         credito = Credito.objects.get(id=credito_id)
         exito = enviar_notificacion_cambio_estado(credito, nuevo_estado, motivo)

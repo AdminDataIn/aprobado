@@ -421,7 +421,9 @@
                 abonos extraordinarios o pagos anticipados.
             </p>
             <p>
-                {% if es_libranza %}
+                {% if prestador %}
+                Crédito de Prestadores.
+                {% elif es_libranza %}
                 Crédito de libranza administrado por Aprobado Fintech SAS.
                 {% else %}
                 Crédito de emprendimiento administrado por Aprobado Fintech SAS.

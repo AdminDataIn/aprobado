@@ -1407,11 +1407,11 @@ class AprobacionInternaPrestadorTest(TestCase):
             self.empresa,
             email='retry@empresa.test',
         )
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesMessage(ValidationError, 'SMTP_NO_ACEPTADO'):
             enviar_novedad_operativa_prestador(
                 novedad,
                 actor=self.analista,
-                cliente=ClienteNovedadPrueba(error=RuntimeError('correo caido')),
+                cliente=ClienteNovedadPrueba(error=ConnectionRefusedError()),
             )
         novedad.refresh_from_db()
         self.assertEqual(

@@ -483,6 +483,25 @@ class PredecisionPrestadorAudit(models.Model):
         return f'Evaluación {self.id} - solicitud {self.solicitud_id}'
 
 
+class ReciboAvisoEstadoPrestador(models.Model):
+    """Resultado de transporte, no certificacion de lectura ni estado financiero."""
+
+    class Estado(models.TextChoices):
+        PENDIENTE = 'PENDIENTE'
+        ENCOLADO = 'ENCOLADO'
+        RESERVADO = 'RESERVADO'
+        ACEPTADO = 'ACEPTADO'
+        NO_ACEPTADO = 'NO_ACEPTADO'
+        INCIERTO = 'INCIERTO'
+        BLOQUEADO = 'BLOQUEADO'
+
+    historial = models.OneToOneField('gestion_creditos.HistorialEstado', on_delete=models.PROTECT)
+    titular = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    estado = models.CharField(max_length=20, choices=Estado.choices, default=Estado.PENDIENTE)
+    intentos = models.PositiveIntegerField(default=0)
+    actualizado_en = models.DateTimeField(auto_now=True)
+
+
 class TimelinePrestador(models.Model):
     class TipoEvento(models.TextChoices):
         SOLICITUD_REGISTRADA = 'SOLICITUD_REGISTRADA', 'Solicitud registrada'

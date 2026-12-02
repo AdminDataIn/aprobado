@@ -4,8 +4,10 @@ from dataclasses import asdict, dataclass
 from decimal import Decimal
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.mail import EmailMultiAlternatives
+from django.core.validators import validate_email
 from django.db import transaction
 from django.template.loader import render_to_string
 from django.utils import timezone
@@ -17,6 +19,7 @@ from contractors.models import (
     TimelinePrestador,
 )
 from contractors.services.evaluacion_timeline import registrar_evento_timeline_prestador
+from contractors.services.transporte_aviso import resultado_canal
 from gestion_creditos.models import Credito, OrigenCreditoPrestador
 from usuarios.models import PerfilPagador
 
@@ -108,17 +111,13 @@ def crear_o_reutilizar_novedad_operativa_prestador(formalizacion, *, actor):
         if not creada:
             _validar_coincidencia_novedad(novedad, formalizacion, clave)
 
-    if creada:
-        _registrar_evento(
-            novedad,
-            TimelinePrestador.TipoEvento.NOVEDAD_OPERATIVA_GENERADA,
-            actor,
-            solicitud=gate.solicitud,
-        )
+        if creada:
+            _registrar_evento(novedad, TimelinePrestador.TipoEvento.NOVEDAD_OPERATIVA_GENERADA,
+                              actor, solicitud=gate.solicitud)
     return ResultadoNovedadOperativaPrestador(novedad=novedad, reutilizada=not creada)
 
 
-def obtener_destinatarios_novedad_operativa_prestador(empresa):
+def obtener_destinatarios_novedad_operativa_prestador(empresa, *, titular=None):
     perfiles = (
         PerfilPagador.objects
         .select_related('usuario')
@@ -134,140 +133,84 @@ def obtener_destinatarios_novedad_operativa_prestador(empresa):
     vistos = set()
     for perfil in perfiles:
         email = str(perfil.usuario.email or '').strip()
+        try:
+            validate_email(email)
+        except ValidationError:
+            continue
         clave = email.lower()
-        if email and clave not in vistos:
+        if titular and (perfil.usuario_id == titular.pk or clave == titular.email.strip().lower()):
+            continue
+        if get_user_model().objects.filter(is_active=True, email__iexact=email).exclude(
+            perfil_pagador__empresa=empresa, perfil_pagador__es_pagador=True
+        ).exists():
+            continue
+        if clave not in vistos:
             vistos.add(clave)
             destinatarios.append(email)
     return destinatarios
 
 
+ERRORES_REINTENTABLES = frozenset({'SIN_DESTINATARIOS', 'SMTP_NO_ACEPTADO'})
+
+
 def enviar_novedad_operativa_prestador(novedad, *, actor, cliente=None):
-    novedad_actual = NovedadOperativaPrestador.objects.get(pk=novedad.pk)
-    es_reintento = (
-        novedad_actual.estado == NovedadOperativaPrestador.Estado.ERROR_CONTROLADO
-        or novedad_actual.intentos_envio > 0
-    )
-    _exigir_staff(
-        actor,
-        (
-            'contractors.can_retry_contractor_operational_notice'
-            if es_reintento
-            else 'contractors.can_create_contractor_operational_notice'
-        ),
-    )
-    if novedad_actual.estado in {
-        NovedadOperativaPrestador.Estado.ENVIADA,
-        NovedadOperativaPrestador.Estado.RECIBIDA,
-        NovedadOperativaPrestador.Estado.GESTIONADA,
-    }:
-        return ResultadoEnvioNovedadOperativaPrestador(
-            novedad=novedad_actual,
-            reutilizado=True,
-            destinatarios=len(novedad_actual.destinatarios_hash),
-        )
-    destinatarios = obtener_destinatarios_novedad_operativa_prestador(
-        novedad_actual.empresa
-    )
-    if not destinatarios:
-        _marcar_error_controlado(
-            novedad_actual,
-            codigo='SIN_DESTINATARIOS',
-            etapa='RESOLUCION_DESTINATARIOS',
-            actor=actor,
-        )
-        raise ValidationError(
-            'La empresa no tiene pagadores activos con correo configurado.'
-        )
-
-    with transaction.atomic():
-        novedad = (
-            NovedadOperativaPrestador.objects
-            .select_for_update(of=('self',))
-            .select_related(
-                'formalizacion', 'credito', 'credito_libranza', 'empresa'
-            )
-            .get(pk=novedad.pk)
-        )
-        _validar_novedad_para_envio(novedad)
-        if novedad.estado in {
-            NovedadOperativaPrestador.Estado.ENVIADA,
-            NovedadOperativaPrestador.Estado.RECIBIDA,
-            NovedadOperativaPrestador.Estado.GESTIONADA,
-        }:
+    estado = NovedadOperativaPrestador.Estado
+    # Este comando manual solo puede iniciar transporte sobre datos confirmados.
+    # Los llamantes transaccionales deben invocarlo desde transaction.on_commit.
+    if not transaction.get_autocommit() and not transaction.get_connection().in_atomic_block:
+        raise ValidationError('El envio requiere una transaccion confirmada.')
+    with transaction.atomic(durable=True):
+        novedad = (NovedadOperativaPrestador.objects.select_for_update(of=('self',))
+                   .select_related('formalizacion', 'credito', 'credito_libranza', 'empresa')
+                   .get(pk=novedad.pk))
+        reintento = novedad.intentos_envio > 0 or novedad.estado == estado.ERROR_CONTROLADO
+        _exigir_staff(actor, 'contractors.can_retry_contractor_operational_notice'
+                      if reintento else 'contractors.can_create_contractor_operational_notice')
+        if novedad.estado in {estado.ENVIADA, estado.RECIBIDA, estado.GESTIONADA}:
             return ResultadoEnvioNovedadOperativaPrestador(
-                novedad=novedad,
-                reutilizado=True,
-                destinatarios=len(destinatarios),
-            )
-        if novedad.estado == NovedadOperativaPrestador.Estado.ENVIANDO:
-            raise ValidationError(
-                'Existe un envio en proceso. No se realizara un envio duplicado.'
-            )
-        if novedad.estado not in {
-            NovedadOperativaPrestador.Estado.PENDIENTE_ENVIO,
-            NovedadOperativaPrestador.Estado.ERROR_CONTROLADO,
-        }:
-            raise ValidationError('La novedad no admite envio en su estado actual.')
-        reenvio = novedad.intentos_envio > 0
-        novedad.estado = NovedadOperativaPrestador.Estado.ENVIANDO
+                novedad, True, len(novedad.destinatarios_hash))
+        if not (novedad.estado == estado.PENDIENTE_ENVIO or
+                (novedad.estado == estado.ERROR_CONTROLADO
+                 and novedad.error_codigo in ERRORES_REINTENTABLES)):
+            raise ValidationError('Envio reservado o incierto. Conciliar antes de reenviar.')
+        _validar_novedad_para_envio(novedad)
+        destinatarios = obtener_destinatarios_novedad_operativa_prestador(
+            novedad.empresa, titular=novedad.credito.usuario)
+        dto = construir_dto_novedad_operativa_prestador(novedad)
         novedad.intentos_envio += 1
-        novedad.error_codigo = ''
-        novedad.error_etapa = ''
-        novedad.save(update_fields=[
-            'estado', 'intentos_envio', 'error_codigo', 'error_etapa', 'updated_at'
-        ])
+        novedad.estado = estado.ENVIANDO
+        novedad.error_codigo = novedad.error_etapa = ''
+        novedad.save(update_fields=['estado', 'intentos_envio', 'error_codigo', 'error_etapa', 'updated_at'])
+        _registrar_evento(novedad, TimelinePrestador.TipoEvento.NOVEDAD_OPERATIVA_REENVIO
+                          if reintento else TimelinePrestador.TipoEvento.NOVEDAD_OPERATIVA_ENVIO_INICIADO, actor)
+        if not destinatarios:
+            _marcar_error_controlado(novedad, codigo='SIN_DESTINATARIOS',
+                                     etapa='RESOLUCION_DESTINATARIOS', actor=actor)
+    if not destinatarios:
+        raise ValidationError('La empresa no tiene pagadores activos con correo valido.')
 
-    _registrar_evento(
-        novedad,
-        (
-            TimelinePrestador.TipoEvento.NOVEDAD_OPERATIVA_REENVIO
-            if reenvio
-            else TimelinePrestador.TipoEvento.NOVEDAD_OPERATIVA_ENVIO_INICIADO
-        ),
-        actor,
-    )
-    dto = construir_dto_novedad_operativa_prestador(novedad)
-    try:
-        cliente = cliente or _enviar_email_novedad_operativa
-        resultado_envio = cliente(dto=dto, destinatarios=destinatarios)
-        if resultado_envio is False:
-            raise RuntimeError('El canal de correo no confirmo el envio.')
-    except Exception:
-        _marcar_error_controlado(
-            novedad,
-            codigo='ERROR_ENVIO_EMAIL',
-            etapa='ENVIO_EMAIL',
-            actor=actor,
-        )
-        raise
+    cliente = cliente or _enviar_email_novedad_operativa
+    for email in destinatarios:
+        huella = _hash_email(email)
+        if huella in novedad.destinatarios_hash:
+            continue
+        resultado = resultado_canal(cliente, dto=dto, destinatarios=[email])
+        if resultado != 'ACEPTADO':
+            codigo = 'SMTP_NO_ACEPTADO' if resultado == 'NO_ACEPTADO' else 'ENTREGA_INCIERTA'
+            _marcar_error_controlado(novedad, codigo=codigo, etapa='ENVIO_EMAIL', actor=actor)
+            raise ValidationError('Canal sin aceptacion confirmada: ' + codigo)
+        # Un fallo entre SMTP y este recibo deja ENVIANDO; nunca se reintenta solo.
+        novedad.destinatarios_hash.append(huella)
+        novedad.destinatarios_enmascarados.append(_enmascarar_email(email))
+        novedad.save(update_fields=['destinatarios_hash', 'destinatarios_enmascarados', 'updated_at'])
 
     with transaction.atomic():
-        novedad = NovedadOperativaPrestador.objects.select_for_update().get(
-            pk=novedad.pk
-        )
-        if novedad.estado != NovedadOperativaPrestador.Estado.ENVIANDO:
-            raise ValidationError('El estado local del envio cambio durante la operacion.')
-        novedad.estado = NovedadOperativaPrestador.Estado.ENVIADA
+        novedad.estado = estado.ENVIADA
         novedad.enviada_por = actor
         novedad.enviada_en = timezone.now()
-        novedad.destinatarios_hash = [_hash_email(item) for item in destinatarios]
-        novedad.destinatarios_enmascarados = [
-            _enmascarar_email(item) for item in destinatarios
-        ]
-        novedad.save(update_fields=[
-            'estado', 'enviada_por', 'enviada_en', 'destinatarios_hash',
-            'destinatarios_enmascarados', 'updated_at',
-        ])
-    _registrar_evento(
-        novedad,
-        TimelinePrestador.TipoEvento.NOVEDAD_OPERATIVA_ENVIADA,
-        actor,
-    )
-    return ResultadoEnvioNovedadOperativaPrestador(
-        novedad=novedad,
-        reutilizado=False,
-        destinatarios=len(destinatarios),
-    )
+        novedad.save(update_fields=['estado', 'enviada_por', 'enviada_en', 'updated_at'])
+        _registrar_evento(novedad, TimelinePrestador.TipoEvento.NOVEDAD_OPERATIVA_ENVIADA, actor)
+    return ResultadoEnvioNovedadOperativaPrestador(novedad, False, len(novedad.destinatarios_hash))
 
 
 def confirmar_recepcion_novedad_operativa_prestador(novedad, *, actor):
@@ -290,11 +233,7 @@ def confirmar_recepcion_novedad_operativa_prestador(novedad, *, actor):
         novedad.save(update_fields=[
             'estado', 'recibida_por', 'recibida_en', 'updated_at'
         ])
-    _registrar_evento(
-        novedad,
-        TimelinePrestador.TipoEvento.NOVEDAD_OPERATIVA_RECIBIDA,
-        actor,
-    )
+        _registrar_evento(novedad, TimelinePrestador.TipoEvento.NOVEDAD_OPERATIVA_RECIBIDA, actor)
     return ResultadoNovedadOperativaPrestador(novedad, False)
 
 
@@ -317,11 +256,7 @@ def marcar_novedad_operativa_prestador_gestionada(novedad, *, actor):
         novedad.save(update_fields=[
             'estado', 'gestionada_por', 'gestionada_en', 'updated_at'
         ])
-    _registrar_evento(
-        novedad,
-        TimelinePrestador.TipoEvento.NOVEDAD_OPERATIVA_GESTIONADA,
-        actor,
-    )
+        _registrar_evento(novedad, TimelinePrestador.TipoEvento.NOVEDAD_OPERATIVA_GESTIONADA, actor)
     return ResultadoNovedadOperativaPrestador(novedad, False)
 
 
@@ -378,9 +313,11 @@ def _validar_coincidencia_novedad(novedad, formalizacion, clave):
 
 
 def _validar_novedad_para_envio(novedad):
-    _validar_formalizacion_para_novedad(novedad.formalizacion)
-    if novedad.credito_id != novedad.formalizacion.credito_id:
-        raise ValidationError('La novedad no corresponde al credito formalizado.')
+    gate = _validar_formalizacion_para_novedad(novedad.formalizacion)
+    if gate.solicitud.usuario_id != novedad.credito.usuario_id:
+        raise ValidationError('El titular no coincide con la solicitud.')
+    _validar_coincidencia_novedad(novedad, novedad.formalizacion,
+                                 construir_clave_novedad_operativa_prestador(novedad.formalizacion))
 
 
 def _validar_empresa_pagador(novedad, perfil):
@@ -411,11 +348,7 @@ def _marcar_error_controlado(novedad, *, codigo, etapa, actor):
         novedad.save(update_fields=[
             'estado', 'error_codigo', 'error_etapa', 'updated_at'
         ])
-    _registrar_evento(
-        novedad,
-        TimelinePrestador.TipoEvento.NOVEDAD_OPERATIVA_ERROR,
-        actor,
-    )
+        _registrar_evento(novedad, TimelinePrestador.TipoEvento.NOVEDAD_OPERATIVA_ERROR, actor)
 
 
 def _registrar_evento(novedad, tipo_evento, actor, *, solicitud=None):
@@ -437,6 +370,7 @@ def _registrar_evento(novedad, tipo_evento, actor, *, solicitud=None):
             'empresa_id': novedad.empresa_id,
             'actor_id': getattr(actor, 'id', None),
             'canal': novedad.canal_envio,
+            **({'error_codigo': novedad.error_codigo} if novedad.error_codigo else {}),
             'estado': novedad.estado,
         },
         usuario=actor,

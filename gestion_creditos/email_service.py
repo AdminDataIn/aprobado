@@ -188,6 +188,9 @@ def enviar_notificacion_cambio_estado(credito, nuevo_estado, motivo=""):
         nuevo_estado (str): Nuevo estado del crédito
         motivo (str): Motivo del cambio de estado
     """
+    if hasattr(credito, 'origen_prestador'):
+        # Las tareas antiguas sin identificador de transicion no son reenviables.
+        return False
     # Configurar asunto y mensaje según el estado
     # NOTA: APROBADO no envía email porque se integra con el proveedor de firma
     configuraciones = {
@@ -969,7 +972,7 @@ def construir_alerta_interna_pago_breb(pago):
     return mensaje
 
 
-def generar_pdf_plan_pagos(credito):
+def generar_pdf_plan_pagos(credito, *, prestador=False):
     """
     Genera un PDF con el plan de pagos del crédito.
     El PDF está protegido con la cédula del cliente como contraseña.
@@ -1007,7 +1010,8 @@ def generar_pdf_plan_pagos(credito):
             'fecha_generacion': timezone.now(),
             'logo_base64': get_logo_base64(),
             'es_libranza': credito.linea == Credito.LineaCredito.LIBRANZA,
-            'linea_credito': credito.get_linea_display(),
+            'linea_credito': 'Prestadores' if prestador else credito.get_linea_display(),
+            'prestador': prestador,
             'telefono_contacto': '+57 313 247 7352',
             'sede_ciudad': 'Villavicencio, Meta, Colombia',
         }
@@ -1046,5 +1050,8 @@ def generar_pdf_plan_pagos(credito):
             return pdf_bytes
 
     except Exception as e:
-        logger.error(f"Error al generar PDF del plan de pagos para crédito {credito.numero_credito}: {e}")
+        if prestador:
+            logger.error('Plan de pagos Prestadores no disponible: credito=%s', credito.pk)
+        else:
+            logger.error(f"Error al generar PDF del plan de pagos para crédito {credito.numero_credito}: {e}")
         return None

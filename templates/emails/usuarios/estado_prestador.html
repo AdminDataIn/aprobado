@@ -1,0 +1,9 @@
+{% extends "emails/base_email.html" %}
+{% block title %}Prestadores: {{ asunto }}{% endblock %}
+{% block email_content %}
+<p>{{ asunto }}.</p>
+<p>Consulta el detalle en <a href="{{ url }}">Mi crédito de Prestadores</a>.</p>
+{% endblock %}
+{% block email_footer %}
+<div class="email-footer">Aprobado · Prestadores de Servicios</div>
+{% endblock %}

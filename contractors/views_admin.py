@@ -55,6 +55,7 @@ from contractors.services.formalizacion import (
     preparar_formalizacion_credito_prestador,
 )
 from contractors.services.novedad_operativa import (
+    ERRORES_REINTENTABLES,
     crear_o_reutilizar_novedad_operativa_prestador,
     enviar_novedad_operativa_prestador,
 )
@@ -444,6 +445,7 @@ def detalle_prestador_view(request, solicitud_id):
                     or (
                         novedad_operativa.estado
                         == NovedadOperativaPrestador.Estado.ERROR_CONTROLADO
+                        and novedad_operativa.error_codigo in ERRORES_REINTENTABLES
                         and request.user.has_perm(
                             'contractors.can_retry_contractor_operational_notice'
                         )
@@ -774,14 +776,14 @@ def enviar_novedad_operativa_prestador_view(request, novedad_id):
     except (ValidationError, PermissionDenied) as exc:
         messages.error(request, str(exc))
     except Exception:
-        logger.exception('Error controlado al enviar novedad_id=%s', novedad.id)
+        logger.error('Error controlado al enviar novedad_id=%s', novedad.id)
         messages.error(request, 'No fue posible enviar la novedad operativa.')
     else:
         messages.success(
             request,
             'El envio ya estaba registrado.'
             if resultado.reutilizado
-            else f'Novedad enviada a {resultado.destinatarios} destinatario(s).',
+            else f'Correo aceptado por el canal para {resultado.destinatarios} destinatario(s); recepcion pendiente.',
         )
     gate = get_object_or_404(
         AprobacionInternaPrestador,

@@ -322,6 +322,9 @@
         <div class="dato"><span>Intentos</span><strong>{{ novedad_operativa.intentos_envio }}</strong></div>
         <div class="dato"><span>Generada</span><strong>{{ novedad_operativa.generada_en|date:"Y-m-d H:i" }}</strong></div>
       </div>
+      {% if novedad_operativa.error_codigo == 'ENTREGA_INCIERTA' or novedad_operativa.error_codigo == 'ERROR_ENVIO_EMAIL' %}
+        <p>No hay un acuse concluyente. El reenvío está bloqueado hasta conciliar el intento.</p>
+      {% endif %}
       {% if puede_enviar_novedad_operativa %}
         <form method="post" action="{% url 'contractors:admin_enviar_novedad_operativa' novedad_operativa.id %}">
           {% csrf_token %}
