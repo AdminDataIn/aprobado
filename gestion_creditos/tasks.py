@@ -30,6 +30,11 @@ logger = logging.getLogger(__name__)
 def purgar_capturas_expiradas_task():
     from .services.captura_documental import purgar_sesiones_expiradas
     try:
+        if not settings.CAPTURA_DOCUMENTAL_PURGA_AUTORIZADA:
+            resumen = purgar_sesiones_expiradas(simular=True)
+            registrar = logger.warning if resumen['errores'] else logger.info
+            registrar('SIMULACION_PURGA_DOCUMENTAL %s', resumen)
+            return resumen
         resumen = purgar_sesiones_expiradas(con_resumen=True)
     except Exception:
         # Do not let Celery log storage paths, SQL parameters or document identifiers.

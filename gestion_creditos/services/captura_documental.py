@@ -1,9 +1,12 @@
 import hashlib
 import logging
+import re
 import secrets
 from datetime import timedelta
 from functools import wraps
 from io import BytesIO
+from pathlib import Path
+from uuid import UUID
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied, ValidationError
@@ -496,35 +499,78 @@ def _evidencia_vinculada(sesion):
     # solicitud_id may be the initial capture context, not a definitive association.
     if sesion.utilizado_en or sesion.credito_id or sesion.eventos.filter(evento='VINCULACION').exists():
         return True
+    if sesion.procesamientos_ocr.filter(comparaciones__isnull=False).exists():
+        return True  # Every comparison references a credit or an application.
     from contractors.models import ArchivoSolicitudPrestador, ContractorApplicationDocument
     if sesion.solicitud_id and ArchivoSolicitudPrestador.objects.filter(solicitud_id=sesion.solicitud_id).exists():
         return True
     return ContractorApplicationDocument.objects.filter(metadata_captura__sesion_id=str(sesion.pk)).exists()
 
 
-def _purgar_sesion_expirada(pk, ahora, limite_finalizadas):
-    with transaction.atomic():
-        from contractors.services.archivo_solicitud import SolicitudArchivada
-        try:
-            _bloquear_solicitud_asociada(Sesion.objects.filter(pk=pk))
-        except SolicitudArchivada:
+def _plan_temporal(pk, ahora, limite, conservadas):
+    from contractors.services.archivo_solicitud import SolicitudArchivada
+    from django.apps import apps
+    from gestion_creditos.storage import PrivateDocumentStorage, DocumentosSolicitudStorage
+
+    if pk in conservadas:
+        return None, None
+    try:
+        _bloquear_solicitud_asociada(Sesion.objects.filter(pk=pk))
+    except SolicitudArchivada:
+        return None, None
+    sesion = Sesion.objects.select_for_update().get(pk=pk)
+    if sesion.estado not in (Sesion.Estado.ABIERTA, Sesion.Estado.CANJEADA, Sesion.Estado.EXPIRADA,
+                             Sesion.Estado.REVOCADA, Sesion.Estado.FINALIZADA) or _evidencia_vinculada(sesion):
+        return None, None
+    if sesion.estado == Sesion.Estado.FINALIZADA:
+        if not sesion.finalizado_en or sesion.finalizado_en >= limite:
+            return None, None
+    elif sesion.expira_en > ahora and not (sesion.estado == Sesion.Estado.EXPIRADA and
+                                           sesion.eventos.filter(evento='RETENCION_FINALIZADA_VENCIDA').exists()):
+        return None, None
+
+    archivos = tuple(sesion.capturas.filter(purgado_en__isnull=True).order_by('pk').values_list('pk', 'archivo'))
+    nombres = {nombre for _, nombre in archivos}
+    if nombres:
+        root = Path(settings.PRIVATE_DOCUMENTS_ROOT).resolve()
+        if any((root / 'identidad').is_relative_to(Path(p).resolve())
+               for p in (settings.MEDIA_ROOT, settings.STATIC_ROOT) if p):
+            raise ImproperlyConfigured('Raiz documental no privada.')
+        if any(not re.fullmatch(r'identidad/[0-9a-f]{32}\.jpg', nombre) or
+               (root / nombre).resolve() != root / nombre for nombre in nombres):
+            raise ValueError('Nombre de temporal fuera de alcance.')
+        # Captures and contractual ID copies share a storage namespace. A path
+        # alone does not prove ownership; exclude aliases before touching bytes.
+        if len(nombres) != len(archivos) or Captura.objects.exclude(sesion=sesion).filter(archivo__in=nombres).exists():
+            return None, None
+        for model in apps.get_models():
+            if model is Captura or model._meta.proxy:
+                continue
+            for field in model._meta.local_fields:
+                if isinstance(getattr(field, 'storage', None), (PrivateDocumentStorage, DocumentosSolicitudStorage)):
+                    if model._base_manager.filter(**{field.name + '__in': nombres}).exists():
+                        return None, None
+    ocr = tuple(sesion.procesamientos_ocr.filter(purgado_en__isnull=True).order_by('pk').values_list('pk', flat=True))
+    return sesion, (archivos, ocr)
+
+
+def _purgar_sesion_expirada(pk, ahora, limite, conservadas, previsto):
+    # Commit revocation first: storage deletion cannot be rolled back by SQL.
+    with transaction.atomic(durable=True):
+        sesion, plan = _plan_temporal(pk, ahora, limite, conservadas)
+        if plan != previsto or sesion is None:
             return 0, False
-        sesion = Sesion.objects.select_for_update().get(pk=pk)
-        if sesion.estado == Sesion.Estado.UTILIZADA or _evidencia_vinculada(sesion):
-            return 0, False
-        por_retencion = sesion.estado == Sesion.Estado.FINALIZADA
-        if por_retencion:
-            if not sesion.finalizado_en or sesion.finalizado_en >= limite_finalizadas:
-                return 0, False
-        elif sesion.expira_en > ahora:
-            return 0, False
-        if por_retencion:
+        if sesion.estado == Sesion.Estado.FINALIZADA:
             _evento(sesion, None, 'RETENCION_FINALIZADA_VENCIDA')
         if sesion.estado not in {Sesion.Estado.EXPIRADA, Sesion.Estado.REVOCADA}:
             sesion.estado = Sesion.Estado.EXPIRADA
             _invalidar_grant(sesion)
             sesion.save()
             _evento(sesion, None, 'EXPIRACION')
+    with transaction.atomic(durable=True):
+        sesion, plan = _plan_temporal(pk, ahora, limite, conservadas)
+        if plan != previsto or sesion is None:
+            return 0, False
         purgadas = 0
         from .ocr_documental import purgar_resultados
         ocr_purgado = sesion.procesamientos_ocr.filter(purgado_en__isnull=True).exists()
@@ -536,13 +582,20 @@ def _purgar_sesion_expirada(pk, ahora, limite_finalizadas):
             captura.purgado_en = ahora
             captura.save(update_fields=['activo', 'purgado_en'])
             purgadas += 1
-        if purgadas:
+        if purgadas or ocr_purgado:
             _evento(sesion, None, 'PURGA_TEMPORALES')
         return purgadas, bool(purgadas or ocr_purgado)
 
 
-def purgar_sesiones_expiradas(*, con_resumen=False):
+def purgar_sesiones_expiradas(*, con_resumen=False, simular=False):
     """Purge abandoned captures and completed evidence past retention, never linked evidence."""
+    if not simular and not settings.CAPTURA_DOCUMENTAL_PURGA_AUTORIZADA:
+        raise ImproperlyConfigured('La aplicacion de la purga no esta autorizada.')
+    try:
+        raw = settings.CAPTURA_DOCUMENTAL_SESIONES_EN_CONSERVACION.strip()
+        conservadas = {UUID(v.strip()) for v in raw.split(',')} if raw else set()
+    except (ValueError, AttributeError):
+        raise ImproperlyConfigured('Lista de conservacion invalida; no se aplica la purga.') from None
     horas = int(settings.CAPTURA_DOCUMENTAL_FINALIZADA_RETENTION_HOURS)
     if horas <= 0:
         raise ImproperlyConfigured('CAPTURA_DOCUMENTAL_FINALIZADA_RETENTION_HOURS debe ser positivo.')
@@ -552,11 +605,30 @@ def purgar_sesiones_expiradas(*, con_resumen=False):
     abandonadas = Q(expira_en__lte=ahora) & ~Q(estado__in=[Sesion.Estado.FINALIZADA, Sesion.Estado.UTILIZADA])
     finalizadas = Q(estado=Sesion.Estado.FINALIZADA, finalizado_en__lt=limite_finalizadas,
                    utilizado_en__isnull=True, credito__isnull=True)
-    ids = Sesion.objects.filter(abandonadas | finalizadas).values_list('pk', flat=True)
+    reintentos = Q(estado=Sesion.Estado.EXPIRADA, eventos__evento='RETENCION_FINALIZADA_VENCIDA')
+    ids = Sesion.objects.filter(abandonadas | finalizadas | reintentos).order_by('pk').values_list('pk', flat=True).distinct()
+    planes = {}
     for pk in ids.iterator():
         resumen['candidatos'] += 1
         try:
-            archivos, purgada = _purgar_sesion_expirada(pk, ahora, limite_finalizadas)
+            with transaction.atomic():
+                sesion, plan = _plan_temporal(pk, ahora, limite_finalizadas, conservadas)
+            if plan is None or (not any(plan) and sesion.estado in (Sesion.Estado.EXPIRADA, Sesion.Estado.REVOCADA)):
+                resumen['omitidos'] += 1
+            else:
+                planes[pk] = plan
+        except Exception:
+            resumen['errores'] += 1
+    simulacion = dict(candidatos=resumen['candidatos'], sesiones_previstas=len(planes),
+                      archivos_previstos=sum(len(p[0]) for p in planes.values()),
+                      ocr_previstos=sum(len(p[1]) for p in planes.values()),
+                      omitidos=resumen['omitidos'], errores=resumen['errores'])
+    if simular:
+        return simulacion
+    logging.getLogger(__name__).info('PLAN_PREVIO_PURGA_DOCUMENTAL %s', simulacion)
+    for pk, plan in planes.items():
+        try:
+            archivos, purgada = _purgar_sesion_expirada(pk, ahora, limite_finalizadas, conservadas, plan)
         except Exception:
             # The per-session transaction has rolled back; continue without exposing its exception.
             resumen['errores'] += 1

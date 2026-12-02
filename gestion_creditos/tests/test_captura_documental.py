@@ -38,7 +38,8 @@ class CapturaFixture:
         self.addCleanup(ocr_publication.stop)
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        settings = override_settings(MEDIA_ROOT=str(Path(self.temporary.name) / 'media'),
+        settings = override_settings(CAPTURA_DOCUMENTAL_PURGA_AUTORIZADA=True,
+                                     MEDIA_ROOT=str(Path(self.temporary.name) / 'media'),
                                      PRIVATE_DOCUMENTS_ROOT=str(Path(self.temporary.name) / 'privado'))
         settings.enable()
         self.addCleanup(settings.disable)
@@ -662,7 +663,7 @@ class CapturaConcurrenciaPostgresTest(CapturaFixture, TransactionTestCase):
                 if resumen['errores']:
                     raise RuntimeError('Purga concurrente incompleta')
             else:
-                call_command('purgar_capturas_expiradas', stdout=StringIO())
+                call_command('purgar_capturas_expiradas', '--aplicar', stdout=StringIO())
         self.assertEqual(self.competir(purgar), ['OK', 'OK'])
         self.assertEqual(self.sesion.eventos.filter(evento='PURGA_TEMPORALES').count(), 1)
         self.assertEqual(self.sesion.eventos.filter(evento='RETENCION_FINALIZADA_VENCIDA').count(), 1)

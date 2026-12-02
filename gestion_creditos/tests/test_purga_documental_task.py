@@ -1,11 +1,13 @@
 from datetime import timedelta
+import json
 from io import StringIO
 from unittest import skipUnless
 from unittest.mock import patch
 
 from django.conf import settings
 from django.core.management import call_command
-from django.test import SimpleTestCase, TestCase
+from django.core.exceptions import ImproperlyConfigured
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 
 from aprobado_web.celery import app
@@ -20,6 +22,7 @@ TASK = 'gestion_creditos.tasks.purgar_capturas_expiradas_task'
 ENTRY = 'purgar-capturas-documentales-expiradas'
 
 
+@override_settings(CAPTURA_DOCUMENTAL_PURGA_AUTORIZADA=True)
 class PurgaDocumentalConfiguracionTest(SimpleTestCase):
     def test_beat_diario_0300_bogota_unica_entrada(self):
         entries = [entry for entry in app.conf.beat_schedule.values() if entry['task'] == TASK]
@@ -58,7 +61,7 @@ class PurgaDocumentalConfiguracionTest(SimpleTestCase):
         self.assertIs(comando.purgar_sesiones_expiradas, servicio.purgar_sesiones_expiradas)
         with patch.object(comando, 'purgar_sesiones_expiradas', return_value=2) as purgar:
             output = StringIO()
-            call_command('purgar_capturas_expiradas', stdout=output)
+            call_command('purgar_capturas_expiradas', '--aplicar', stdout=output)
         purgar.assert_called_once_with()
         self.assertEqual(output.getvalue(), '2\n')
 
@@ -80,6 +83,89 @@ class PurgaDocumentalTaskTest(CapturaFixture, TestCase):
             expira_en=timezone.now() - timedelta(hours=72))
         return sesion
 
+    def test_simulacion_por_defecto_y_beat_no_escriben(self):
+        sesion = self.finalizar_antigua()
+        filas = list(sesion.capturas.order_by('pk').values())
+        eventos = sesion.eventos.count()
+        with self.settings(CAPTURA_DOCUMENTAL_PURGA_AUTORIZADA=False):
+            salida = StringIO()
+            call_command('purgar_capturas_expiradas', stdout=salida)
+            self.assertEqual(json.loads(salida.getvalue()), tasks.purgar_capturas_expiradas_task.run())
+            self.assertEqual(json.loads(salida.getvalue())['archivos_previstos'], 2)
+            with self.assertRaises(ImproperlyConfigured):
+                call_command('purgar_capturas_expiradas', '--aplicar')
+        sesion.refresh_from_db()
+        self.assertEqual(sesion.estado, 'FINALIZADA')
+        self.assertEqual(sesion.eventos.count(), eventos)
+        self.assertEqual(list(sesion.capturas.order_by('pk').values()), filas)
+        self.assertTrue(all(c.archivo.storage.exists(c.archivo.name) for c in sesion.capturas.all()))
+
+    def test_reserva_explicita_e_invalida(self):
+        sesion = self.finalizar_antigua()
+        with self.settings(CAPTURA_DOCUMENTAL_SESIONES_EN_CONSERVACION=str(sesion.pk)):
+            self.assertEqual(servicio.purgar_sesiones_expiradas(simular=True)['sesiones_previstas'], 0)
+            self.assertEqual(servicio.purgar_sesiones_expiradas(), 0)
+        with self.settings(CAPTURA_DOCUMENTAL_SESIONES_EN_CONSERVACION='invalida'):
+            with self.assertRaises(ImproperlyConfigured):
+                servicio.purgar_sesiones_expiradas()
+        self.assertTrue(all(c.archivo.storage.exists(c.archivo.name) for c in sesion.capturas.all()))
+
+    def test_ruta_fuera_de_temporales_no_se_elimina(self):
+        sesion = self.finalizar_antigua()
+        sesion.capturas.filter(lado='FRONTAL').update(archivo='contratos/firmado.pdf')
+        self.assertEqual(servicio.purgar_sesiones_expiradas(simular=True)['errores'], 1)
+        with self.assertRaises(RuntimeError):
+            servicio.purgar_sesiones_expiradas()
+        self.assertFalse(sesion.capturas.filter(purgado_en__isnull=False).exists())
+
+    def test_referencia_contractual_directa_sin_metadata_protegida(self):
+        from contractors.models import ContractorApplicationDocument
+        sesion = self.finalizar_antigua()
+        c = sesion.capturas.first()
+        ContractorApplicationDocument.objects.create(solicitud=self.solicitud(), uploaded_by=self.usuario,
+            tipo_documento='CEDULA_FRONTAL', archivo=c.archivo.name)
+        self.assertEqual(servicio.purgar_sesiones_expiradas(), 0)
+        self.assertTrue(c.archivo.storage.exists(c.archivo.name))
+
+    def test_evidencia_de_expediente_conservada_sin_evento_vinculacion(self):
+        from gestion_creditos.models import ComparacionOCRDocumental
+        sesion = self.finalizar_antigua()
+        prueba = ComparacionOCRDocumental.objects.create(procesamiento=sesion.procesamientos_ocr.get(),
+            solicitud=self.solicitud(), version_datos='sintetica')
+        self.assertEqual(servicio.purgar_sesiones_expiradas(), 0)
+        self.assertTrue(ComparacionOCRDocumental.objects.filter(pk=prueba.pk).exists())
+        self.assertFalse(sesion.capturas.filter(purgado_en__isnull=False).exists())
+
+    def test_vinculacion_despues_de_simular_impide_aplicar(self):
+        sesion = self.finalizar_antigua()
+        aplicar = servicio._purgar_sesion_expirada
+        def vincular(*args):
+            EventoCapturaDocumental.objects.create(sesion=sesion, actor=self.usuario, evento='VINCULACION')
+            return aplicar(*args)
+        with patch.object(servicio, '_purgar_sesion_expirada', side_effect=vincular):
+            self.assertEqual(servicio.purgar_sesiones_expiradas(), 0)
+        self.assertFalse(sesion.capturas.filter(purgado_en__isnull=False).exists())
+
+    def test_segundo_archivo_falla_no_reabre_sesion_y_reintento_converge(self):
+        sesion = self.finalizar_antigua()
+        storage = sesion.capturas.first().archivo.storage
+        borrar = storage.delete
+        llamadas = []
+        def borrar_uno(nombre):
+            llamadas.append(nombre)
+            if len(llamadas) == 2:
+                raise OSError('fallo transitorio')
+            borrar(nombre)
+        with patch.object(storage, 'delete', side_effect=borrar_uno):
+            self.assertEqual(servicio.purgar_sesiones_expiradas(con_resumen=True)['errores'], 1)
+        sesion.refresh_from_db()
+        self.assertEqual(sesion.estado, 'EXPIRADA')
+        self.assertFalse(storage.exists(llamadas[0]))
+        self.assertTrue(storage.exists(llamadas[1]))
+        self.assertEqual(servicio.purgar_sesiones_expiradas(), 2)
+        self.assertEqual(servicio.purgar_sesiones_expiradas(), 0)
+        self.assertEqual(sesion.eventos.filter(evento='PURGA_TEMPORALES').count(), 1)
+
     def test_doble_task_y_comando_idempotentes(self):
         sesion = self.finalizar_antigua()
         primera = tasks.purgar_capturas_expiradas_task.run()
@@ -89,7 +175,7 @@ class PurgaDocumentalTaskTest(CapturaFixture, TestCase):
         segunda = tasks.purgar_capturas_expiradas_task.run()
         self.assertEqual(segunda, dict(candidatos=1, purgados=0, omitidos=1, archivos_purgados=0, errores=0))
         output = StringIO()
-        call_command('purgar_capturas_expiradas', stdout=output)
+        call_command('purgar_capturas_expiradas', '--aplicar', stdout=output)
         self.assertEqual(output.getvalue(), '0\n')
         self.assertCountEqual(list(sesion.eventos.values_list('pk', flat=True)), eventos)
         self.assertCountEqual(list(sesion.capturas.values_list('pk', 'purgado_en')), marcas)
@@ -119,7 +205,7 @@ class PurgaDocumentalTaskTest(CapturaFixture, TestCase):
         self.assertNotIn(archivo.name, str(logs.output))
         self.assertNotIn(str(fallida.pk), str(logs.output))
         fallida.refresh_from_db()
-        self.assertEqual(fallida.estado, 'FINALIZADA')
+        self.assertEqual(fallida.estado, 'EXPIRADA')
         self.assertFalse(fallida.eventos.filter(evento='PURGA_TEMPORALES').exists())
         self.assertFalse(fallida.capturas.filter(purgado_en__isnull=False).exists())
         self.assertEqual(buena.capturas.filter(purgado_en__isnull=False).count(), 2)

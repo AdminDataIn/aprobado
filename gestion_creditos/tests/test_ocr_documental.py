@@ -122,6 +122,7 @@ class OCRFixture:
         return detail
 
 
+@override_settings(CAPTURA_DOCUMENTAL_PURGA_AUTORIZADA=True)
 class OCRServicioTest(OCRFixture, TestCase):
     def test_finalizacion_crea_pendiente_sin_motor_ni_credito(self):
         self.assertEqual(self.p.estado, 'PENDIENTE')
