@@ -3,6 +3,7 @@ Context processors para usuarios.
 """
 from django.conf import settings
 from django.utils.http import url_has_allowed_host_and_scheme
+from contractors.auth_redirects import destino_local_admitido
 
 
 def user_groups_processor(request):
@@ -95,7 +96,9 @@ def auth_portal_processor(request):
     default_next = '/solicitar/' if is_contractors else '/'
     requested_next = request.POST.get('next') or request.GET.get('next') or ''
 
-    if (
+    if is_contractors:
+        safe_next = requested_next if destino_local_admitido(request, requested_next) else default_next
+    elif (
         requested_next.startswith('/')
         and not requested_next.startswith('//')
         and url_has_allowed_host_and_scheme(

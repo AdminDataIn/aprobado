@@ -29,16 +29,19 @@
 
         <form method="post">
           {% csrf_token %}
+          {% for message in messages %}<p role="status">{{ message }}</p>{% endfor %}
           {% if form.non_field_errors %}
           <div class="alert alert-danger py-2">{{ form.non_field_errors }}</div>
           {% endif %}
           <div class="auth-field">
             <label class="form-label" for="{{ form.login.id_for_label }}">Correo</label>
             {{ form.login }}
+            {{ form.login.errors }}
           </div>
           <div class="auth-field">
             <label class="form-label" for="{{ form.password.id_for_label }}">Contraseña</label>
             {{ form.password }}
+            {{ form.password.errors }}
           </div>
           <input type="hidden" name="{{ redirect_field_name|default:'next' }}" value="{{ auth_next_url }}">
           <div class="forgot-row">

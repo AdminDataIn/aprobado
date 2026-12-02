@@ -126,6 +126,9 @@ def index(request):
 
 def login_dispatch_view(request):
     next_url = _get_safe_next_url(request, '/')
+    if getattr(request, 'urlconf', None) == 'aprobado_web.urls_contractors':
+        from contractors.auth_redirects import destino_local_admitido
+        return redirect(_with_next('/accounts/login/', next_url if destino_local_admitido(request, next_url) else '/solicitar/'))
     normalized_next = next_url.lower()
     if normalized_next.startswith('/libranza/'):
         destination = '/libranza/login/'

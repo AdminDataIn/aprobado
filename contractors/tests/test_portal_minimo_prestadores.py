@@ -781,6 +781,19 @@ class PortalMinimoPrestadoresTest(TestCase):
         self.assertContains(response, "check.className = 'company-selected-check'")
         self.assertContains(response, "validacion.textContent = 'Empresa validada correctamente'")
 
+    def test_reingreso_conserva_solicitud_y_retorna_a_su_edicion(self):
+        from urllib.parse import parse_qs, urlsplit
+
+        propia = self._crear_solicitud(self.usuario)
+        destino = f'/solicitar/?solicitud_id={propia.pk}'
+        r = self.client.get(destino, follow=True, HTTP_HOST=self.host)
+        self.assertEqual(parse_qs(urlsplit(r.redirect_chain[-1][0]).query)['next'], [destino])
+        r = self.client.post('/accounts/login/', {'login': self.usuario.email,
+                             'password': '123456', 'next': destino}, HTTP_HOST=self.host)
+        self.assertEqual(r.url, destino)
+        self.assertEqual(self.client.get(destino, HTTP_HOST=self.host).context['form'].instance.pk, propia.pk)
+        self.assertEqual(ContractorApplication.objects.filter(usuario=self.usuario).count(), 1)
+
     def test_usuario_ve_solo_sus_solicitudes_en_mi_credito(self):
         propia = self._crear_solicitud(self.usuario)
         self._crear_solicitud(self.otro_usuario, empresa=self.otra_empresa, documento='987654321')

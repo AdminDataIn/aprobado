@@ -1,13 +1,19 @@
+from urllib.parse import urlencode
+
 from allauth.account.adapter import DefaultAccountAdapter
 from allauth.core.exceptions import ImmediateHttpResponse
 from allauth.socialaccount.adapter import DefaultSocialAccountAdapter
+from allauth.socialaccount.providers.base.constants import AuthProcess
 from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
+from django.db.models import Q
 from django.shortcuts import redirect
+from django.urls import reverse
+from contractors.auth_redirects import destino_local_admitido
 
 from .models import ProductAccessProfile
-from .product_flow import ProductFlowConflict, assign_user_flow, get_flow_home_path, get_user_flow
+from .product_flow import ProductFlowConflict, assign_user_flow, get_flow_home_path, get_flow_label, get_user_flow
 
 
 def _target_flow_from_next(next_url):
@@ -23,7 +29,14 @@ def _target_flow_from_next(next_url):
 
 
 class AccountAdapter(DefaultAccountAdapter):
+    def is_safe_url(self, url):
+        if getattr(self.request, 'urlconf', None) == 'aprobado_web.urls_contractors':
+            return destino_local_admitido(self.request, url)
+        return super().is_safe_url(url)
+
     def get_login_redirect_url(self, request):
+        if getattr(request, 'urlconf', None) == 'aprobado_web.urls_contractors':
+            return '/mi-credito/'
         if hasattr(request.user, 'perfil_pagador'):
             return '/pagador/'
         if hasattr(request.user, 'perfil_marketing') and request.user.perfil_marketing.activo:
@@ -35,37 +48,28 @@ class AccountAdapter(DefaultAccountAdapter):
 
 
 class CustomSocialAccountAdapter(DefaultSocialAccountAdapter):
+    def can_authenticate_by_email(self, login, email):
+        # A shared local account cannot be claimed by matching an OAuth email.
+        return False
+
     def pre_social_login(self, request, sociallogin):
-        """
-        Si ya existe un usuario local con el mismo email, conectamos Google a
-        ese registro en vez de crear un usuario duplicado.
-        """
         if sociallogin.is_existing:
             return
 
-        email = (sociallogin.user.email or '').strip().lower()
+        email = (sociallogin.user.email or '').strip()
         if not email:
             return
-
-        target_flow = _target_flow_from_next(sociallogin.state.get('next'))
-        User = get_user_model()
-        existing_user = User.objects.filter(email__iexact=email).first()
-        if existing_user:
-            if target_flow:
-                try:
-                    assign_user_flow(existing_user, target_flow)
-                except ProductFlowConflict as exc:
-                    current_flow = exc.args[0] if exc.args else get_user_flow(existing_user)
-                    messages.error(
-                        request,
-                        f'Tu cuenta ya pertenece al flujo de {get_flow_label(current_flow)} y no puede usarse aqui.'
-                    )
-                    raise ImmediateHttpResponse(redirect(get_flow_home_path(current_flow)))
-            messages.info(
-                request,
-                'Ya tenias una cuenta registrada. Google se conecto a ese acceso existente.'
-            )
-            sociallogin.connect(request, existing_user)
+        owners = get_user_model().objects.filter(
+            Q(email__iexact=email) | Q(emailaddress__email__iexact=email)
+        ).distinct()
+        if sociallogin.state.get('process') == AuthProcess.CONNECT and request.user.is_authenticated:
+            owners = owners.exclude(pk=request.user.pk)
+        if owners.exists():
+            messages.info(request, 'Inicia sesión con tu cuenta o recupera el acceso antes de vincular Google.')
+            destination = reverse('socialaccount_connections')
+            if request.user.is_authenticated:
+                raise ImmediateHttpResponse(redirect(destination))
+            raise ImmediateHttpResponse(redirect(reverse('account_login') + '?' + urlencode({'next': destination})))
 
     def save_user(self, request, sociallogin, form=None):
         """

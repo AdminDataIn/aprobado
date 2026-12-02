@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 import logging
+from functools import wraps
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -10,7 +11,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.http import FileResponse, Http404, JsonResponse
+from django.http import FileResponse, Http404, HttpResponseForbidden, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -85,7 +86,20 @@ def inicio_prestadores_view(request):
     return redirect('contractors:solicitar')
 
 
-@login_required
+def titular_prestador_required(view):
+    @login_required
+    @wraps(view)
+    def wrapped(request, *args, **kwargs):
+        if hasattr(request.user, 'perfil_pagador'):
+            return HttpResponseForbidden(
+                'Este acceso es para titulares. Ingresa con tu cuenta personal, no con la cuenta del pagador.',
+                content_type='text/plain; charset=utf-8',
+            )
+        return view(request, *args, **kwargs)
+    return wrapped
+
+
+@titular_prestador_required
 @require_POST
 def analizar_contrato_prestador_view(request, solicitud_id=None):
     solicitud = None
@@ -415,7 +429,7 @@ def _contexto_continuidad_solicitud(request, form, solicitud, *, paso_error_gene
     }
 
 
-@login_required
+@titular_prestador_required
 @custodia_carga()
 @transaction.atomic
 def solicitar_prestador_view(request):
@@ -600,7 +614,7 @@ def legal_prestadores_view(request, seccion):
     return render(request, 'contractors/legal_prestadores.html', {'contenido': contenido})
 
 
-@login_required
+@titular_prestador_required
 def consentimiento_centrales_prestador_view(request, solicitud_id):
     from gestion_creditos.models import OrigenCreditoPrestador
 
@@ -643,7 +657,7 @@ def consentimiento_centrales_prestador_view(request, solicitud_id):
     })
 
 
-@login_required
+@titular_prestador_required
 @custodia_carga()
 @transaction.atomic
 def documentos_prestador_view(request, solicitud_id):
@@ -702,7 +716,7 @@ def documentos_prestador_view(request, solicitud_id):
     )
 
 
-@login_required
+@titular_prestador_required
 def ver_documento_prestador_view(request, solicitud_id, documento_id):
     solicitud = _obtener_solicitud_del_usuario(solicitud_id, request.user)
     try:
@@ -721,7 +735,7 @@ def ver_documento_prestador_view(request, solicitud_id, documento_id):
     )
 
 
-@login_required
+@titular_prestador_required
 def descargar_documento_prestador_view(request, solicitud_id, documento_id):
     solicitud = _obtener_solicitud_del_usuario(solicitud_id, request.user)
     try:
@@ -735,7 +749,7 @@ def descargar_documento_prestador_view(request, solicitud_id, documento_id):
         nombre_base=construir_detalle_documento_publico(documento)['nombre_descarga'])
 
 
-@login_required
+@titular_prestador_required
 def simular_prestador_view(request):
     solicitud_id = request.POST.get('solicitud_id') or request.GET.get('solicitud_id')
     if not solicitud_id:
@@ -839,7 +853,7 @@ def simular_prestador_view(request):
     )
 
 
-@login_required
+@titular_prestador_required
 @require_POST
 def calcular_simulacion_prestador_view(request):
     try:
@@ -904,7 +918,7 @@ def _resultado_simulacion_json(resultado):
     }
 
 
-@login_required
+@titular_prestador_required
 def mi_credito_prestador_view(request):
     from contractors.services.estado_evaluacion import construir_seguimiento_evaluacion
     solicitudes = (
@@ -962,7 +976,7 @@ def mi_credito_prestador_view(request):
     )
 
 
-@login_required
+@titular_prestador_required
 @require_GET
 def estado_evaluacion_prestador_view(request, solicitud_id):
     from contractors.services.estado_evaluacion import construir_seguimiento_evaluacion
@@ -973,7 +987,7 @@ def estado_evaluacion_prestador_view(request, solicitud_id):
     return respuesta
 
 
-@login_required
+@titular_prestador_required
 def condiciones_solicitud_prestador_view(request, solicitud_id):
     solicitud = _obtener_solicitud_del_usuario(solicitud_id, request.user)
     return render(
@@ -987,7 +1001,7 @@ def condiciones_solicitud_prestador_view(request, solicitud_id):
     )
 
 
-@login_required
+@titular_prestador_required
 @custodia_carga()
 def atender_subsanacion_prestador_view(request, solicitud_id, requerimiento_id):
     try:
