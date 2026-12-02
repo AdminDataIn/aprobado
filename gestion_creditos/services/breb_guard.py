@@ -134,6 +134,17 @@ def _duplicado(operacion):
     ids = _ids_cuotas(operacion)
     permitidos = set()
     for registro in coincidencias.select_related('pago'):
+        if (operacion['origen'] == HistorialPago.OrigenRegistro.RECAUDO_ADMIN_AGRUPADO
+                and registro.pago.credito_id != operacion['credito'] and huella and registro.huella == huella):
+            # Only the prior payment already linked under lock to this exact transfer.
+            acta = getattr(registro.pago,'transferencia_conciliada',None)
+            if (acta and grupo == f'tesoreria:{acta.pk}' and acta.tipo == 'AGRUPADO'
+                    and acta.aplicado_en is None and acta.actor_id == operacion['ejecutor']
+                    and acta.empresa_id == operacion['empresa'] and acta.referencia == ref and acta.huella == huella
+                    and any(credito == operacion['credito'] and cuota in ids and Decimal(valor)==Decimal(operacion['monto'])
+                            for credito,cuota,valor in acta.seleccion['cuotas'])):
+                permitidos.add(registro.pago_id)
+                continue
         if (grupo and registro.grupo == grupo and
                 (registro.pago.credito_id != operacion['credito'] or
                  (ids and registro.cuotas and ids.isdisjoint(registro.cuotas)))):

@@ -1712,6 +1712,8 @@ class LotePagoEmpresa(models.Model):
 
 #? ----- Modelo de historial de pagos -----
 class HistorialPago(models.Model):
+    acta_tesoreria = models.ForeignKey('OperacionTesoreriaLibranza',null=True,blank=True,editable=False,
+                                      on_delete=models.PROTECT,related_name='aplicaciones')
     """
     Historial de pagos realizados sobre un crédito.
     Cada registro representa un pago (parcial o total) realizado por el cliente.
@@ -1735,6 +1737,7 @@ class HistorialPago(models.Model):
         REGISTRO_MANUAL_ADMIN = 'REGISTRO_MANUAL_ADMIN', 'Registro manual admin'
         REGISTRO_MANUAL_PAGADOR = 'REGISTRO_MANUAL_PAGADOR', 'Registro manual pagador'
         REPORTE_BREB = 'REPORTE_BREB', 'Reporte BRE-B verificado'
+        RECAUDO_ADMIN_AGRUPADO = 'RECAUDO_ADMIN_AGRUPADO', 'Transferencia agrupada administrativa'
 
     #! Relación con el crédito principal
     credito = models.ForeignKey(Credito, on_delete=models.CASCADE, related_name='historial_pagos')
@@ -1750,6 +1753,8 @@ class HistorialPago(models.Model):
     referencia_pago = models.CharField(
         max_length=100, 
         unique=True,
+        null=True,
+        default='',
         verbose_name="Referencia de transacción"
     )
     estado = models.CharField(
@@ -1829,12 +1834,20 @@ class HistorialPago(models.Model):
         ordering = ['-fecha_aplicacion', '-fecha_pago']
         verbose_name = 'Historial de Pago'
         verbose_name_plural = 'Historial de Pagos'
+        constraints = [
+            models.UniqueConstraint(fields=('acta_tesoreria','credito'),name='tesoreria_una_aplicacion_por_credito'),
+            models.CheckConstraint(condition=(
+                models.Q(origen_registro='RECAUDO_ADMIN_AGRUPADO',acta_tesoreria__isnull=False,referencia_pago__isnull=True)
+                | (~models.Q(origen_registro='RECAUDO_ADMIN_AGRUPADO') & models.Q(referencia_pago__isnull=False))
+            ),name='pago_identidad_bancaria_o_acta'),
+        ]
         permissions = [
             ('reconcile_manual_payment_rounding', 'Puede reconciliar redondeos de pagos manuales'),
         ]
 
     def __str__(self):
-        return f"Pago {self.referencia_pago} - ${self.monto} ({self.get_estado_display()})"
+        ref = self.referencia_pago or f'acta #{self.acta_tesoreria_id}'
+        return f"Pago {ref} - ${self.monto} ({self.get_estado_display()})"
 
 
 class ConfiguracionPagoBREB(models.Model):
@@ -2427,6 +2440,8 @@ class OperacionTesoreriaLibranza(models.Model):
     seleccion = models.JSONField()
     resumen = models.JSONField()
     pagos_generados = models.JSONField(default=list)
+    pago_previo = models.OneToOneField(HistorialPago, null=True, blank=True, on_delete=models.PROTECT,
+                                      related_name='transferencia_conciliada')
     registrado_en = models.DateTimeField(auto_now_add=True)
     aplicado_en = models.DateTimeField(null=True)
 

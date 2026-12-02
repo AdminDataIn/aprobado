@@ -2,6 +2,8 @@
 {% block title %}{{ titulo }} | Aprobado{% endblock %}
 {% block content %}
 <h1>{{ titulo }}</h1>
+{% if recientes %}<p>Actas recientes:
+{% for a in recientes %}<a href="{% url 'gestion:tesoreria_acta' a.pk %}">#{{ a.pk }} · {% if a.aplicado_en %}Aplicada{% else %}Preparada{% endif %}</a> {% endfor %}</p>{% endif %}
 {% if credito %}<p>Crédito {{ credito.numero_credito }}</p>{% endif %}
 {% if form %}
 <form method="post" enctype="multipart/form-data">{% csrf_token %}
@@ -11,6 +13,7 @@
 {% endif %}
 {% if acta %}
 <p>Acta #{{ acta.pk }} · {{ acta.empresa }} · Fecha valor {{ acta.fecha_valor }} · Referencia {{ acta.referencia }}</p>
+<p><a href="{% url 'gestion:tesoreria_soporte' acta.pk %}">Descargar comprobante</a></p>
 <table><tbody>
 <tr><th>Transferencia recibida</th><td>{{ acta.recibido }}</td></tr>
 {% if acta.tipo == 'CANCELACION' %}
@@ -19,6 +22,13 @@
 <tr><th>Interés causado pendiente</th><td>{{ acta.resumen.interes }}</td></tr>
 <tr><th>Interés futuro excluido</th><td>{{ acta.resumen.futuro }}</td></tr>
 <tr><th>Otros conceptos exigibles</th><td>{{ acta.resumen.otros }}</td></tr>
+{% else %}
+{% for credito,cuota,valor in acta.seleccion.cuotas %}
+<tr><th>Crédito #{{ credito }} · cuota ID {{ cuota }}</th><td>{{ valor }}</td></tr>{% endfor %}
+{% if acta.seleccion.previo %}<tr><th>Pago previo #{{ acta.seleccion.previo }} (sin reaplicar)</th><td>{{ acta.resumen.nominal }}</td></tr>
+<tr><th>Ya imputado en cartera</th><td>{{ acta.resumen.imputado }}</td></tr>
+<tr><th>Sin imputar del pago previo</th><td>{{ acta.resumen.residuo_previo }}</td></tr>{% endif %}
+<tr><th>Resto del giro no distribuido</th><td>{{ acta.resumen.libre }}</td></tr>
 {% endif %}
 <tr><th>Importe a aplicar</th><td>{{ acta.resumen.total }}</td></tr>
 <tr><th>Diferencia sin imputar (negativa: faltante)</th><td>{{ acta.resumen.diferencia }}</td></tr>

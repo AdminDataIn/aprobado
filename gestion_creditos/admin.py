@@ -482,6 +482,16 @@ class DocumentoEmpresaInline(admin.TabularInline):
 
 @admin.register(Empresa)
 class EmpresaAdmin(admin.ModelAdmin):
+    def get_list_display(self, request):
+        columnas = super().get_list_display(request)
+        if request.user.pk == 1 and request.user.is_superuser and not hasattr(request.user,'perfil_pagador'):
+            return (*columnas,'recaudo_agrupado')
+        return columnas
+
+    @admin.display(description='Tesoreria')
+    def recaudo_agrupado(self, obj):
+        return format_html('<a href="{}">Registrar pago agrupado</a>',reverse('gestion:tesoreria_agrupado',args=[obj.pk]))
+
     form = EmpresaAdminForm
     inlines = (DocumentoEmpresaInline,)
     list_display = (

@@ -322,7 +322,8 @@ def actualizar_saldo_tras_pago(credito, monto_pagado, pago=None, *, diferir_avis
         None (actualiza el crédito directamente)
     """
     credito_id = credito.id
-    es_breb = pago is not None and pago.origen_registro == HistorialPago.OrigenRegistro.REPORTE_BREB
+    es_breb = pago is not None and pago.origen_registro in (
+        HistorialPago.OrigenRegistro.REPORTE_BREB, HistorialPago.OrigenRegistro.RECAUDO_ADMIN_AGRUPADO)
     breb_contencion.admitir_creditos([credito_id])
     credito = Credito.objects.select_for_update().get(id=credito_id)
 
@@ -1497,14 +1498,31 @@ def registrar_pago_credito(
     reporte_breb=None,
     grupo_conciliacion='',
     huella_conciliacion='',
+    transferencia_admin=None,
 ):
     from .services import breb_guard
 
     guardado = estado == HistorialPago.EstadoPago.EXITOSO and breb_guard.libranza_guardada(credito)
+    if transferencia_admin is not None:
+        if (not guardado or referencia_pago is not None or transferencia_admin.tipo != 'AGRUPADO' or transferencia_admin.aplicado_en
+                or transferencia_admin.empresa_id != getattr(empresa,'pk',None)
+                or transferencia_admin.actor_id != getattr(usuario,'pk',None)
+                or grupo_conciliacion != f'tesoreria:{transferencia_admin.pk}'
+                or origen_registro != HistorialPago.OrigenRegistro.RECAUDO_ADMIN_AGRUPADO
+                or not any(pk == credito.pk and Decimal(valor)==Decimal(monto)
+                           for pk,_,valor in transferencia_admin.seleccion['cuotas'])
+                or huella_conciliacion != transferencia_admin.huella):
+            raise ValidationError('La distribucion no corresponde al acta de tesoreria.')
+    elif origen_registro == HistorialPago.OrigenRegistro.RECAUDO_ADMIN_AGRUPADO or (grupo_conciliacion or '').startswith('tesoreria:'):
+        raise ValidationError('Falta el acta de la distribucion administrativa.')
     huella = huella_conciliacion or (breb_guard.obtener_huella_pago(comprobante) if guardado else '')
+    if transferencia_admin is None and referencia_pago is None:
+        raise ValidationError('Se requiere referencia del pago.')
+    identidad = ({'acta_tesoreria':transferencia_admin,'credito':credito} if transferencia_admin
+                 else {'referencia_pago':referencia_pago})
 
     def pago_previo():
-        existente = HistorialPago.objects.filter(referencia_pago=referencia_pago).first()
+        existente = HistorialPago.objects.filter(**identidad).first()
         if guardado and existente and (existente.credito_id != credito.pk or existente.monto != Decimal(monto)
                                       or existente.origen_registro != origen_registro):
             raise ValidationError('La referencia ya está registrada para otra operación; no se aplicó dinero.')
@@ -1537,14 +1555,16 @@ def registrar_pago_credito(
         plan = plan_pago_guardado(credito, monto, origen=origen_registro, metodo=metodo_pago)
         operacion = breb_guard.operacion_pago(
             credito=credito, plan=plan, monto=monto,
-            referencia=reporte_breb.referencia_conciliada if reporte_breb else referencia_pago,
+            referencia=(transferencia_admin.referencia if transferencia_admin else
+                        reporte_breb.referencia_conciliada if reporte_breb else referencia_pago),
             huella=reporte_breb.hash_comprobante if reporte_breb else huella, origen=origen_registro,
             metodo=metodo_pago, usuario=usuario, fecha=fecha_aplicacion, grupo=grupo, reporte=reporte_breb,
         )
         autorizaciones = breb_guard.validar_guarda(operacion)
     pago, created = HistorialPago.objects.get_or_create(
-        referencia_pago=referencia_pago,
+        **identidad,
         defaults={
+            'referencia_pago': referencia_pago,
             'credito': credito,
             'monto': monto,
             'estado': estado,
@@ -1557,6 +1577,7 @@ def registrar_pago_credito(
             'notas': notas or '',
             'wompi_intento': wompi_intento,
             'lote_pago': lote_pago,
+            'acta_tesoreria': transferencia_admin,
         }
     )
     if not created:
@@ -1567,7 +1588,8 @@ def registrar_pago_credito(
         credito.refresh_from_db()
         if credito.estado != Credito.EstadoCredito.PAGADO:
             recalcular_credito_desde_tabla_amortizacion(
-                credito, persist=True, exigir_traza_parcial=origen_registro == HistorialPago.OrigenRegistro.REPORTE_BREB,
+                credito, persist=True, por_tesoreria=transferencia_admin is not None, exigir_traza_parcial=origen_registro in (
+                    HistorialPago.OrigenRegistro.REPORTE_BREB, HistorialPago.OrigenRegistro.RECAUDO_ADMIN_AGRUPADO),
             )
         if operacion is not None:
             breb_guard.registrar_uso(pago, operacion, autorizaciones)
@@ -1975,7 +1997,7 @@ def obtener_resumen_pagos_credito(credito, historial_pagos=None, *, exigir_traza
     }
 
 
-def recalcular_credito_desde_tabla_amortizacion(credito, persist=False, *, exigir_traza_parcial=False):
+def recalcular_credito_desde_tabla_amortizacion(credito, persist=False, *, exigir_traza_parcial=False, por_tesoreria=False):
     """
     Recalcula saldos y próxima fecha de pago desde la tabla de amortización.
 
@@ -2000,7 +2022,8 @@ def recalcular_credito_desde_tabla_amortizacion(credito, persist=False, *, exigi
                     and credito.fecha_proximo_pago <= timezone.localdate()):
                 destino = credito.estado
             if destino != credito.estado:
-                gestionar_cambio_estado_credito(credito, destino, 'Recaudo BRE-B aplicado al plan vigente.',
+                motivo = 'Recaudo agrupado administrativo.' if por_tesoreria else 'Recaudo BRE-B aplicado al plan vigente.'
+                gestionar_cambio_estado_credito(credito, destino, motivo,
                                                 por_recaudo_breb=True)
         else:
             credito.estado = destino

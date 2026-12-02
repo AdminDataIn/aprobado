@@ -62,6 +62,9 @@ def _cancelacion(a):
 
 
 def _resumen(a):
+    if a.tipo == 'AGRUPADO':
+        from .tesoreria_agrupada import resumen
+        return resumen(a)
     if a.tipo == 'CANCELACION':
         return _cancelacion(a)
     raise ValidationError('Tipo de operacion no valido.')
@@ -89,14 +92,16 @@ def preparar(*, actor, tipo, empresa_id, seleccion, referencia, fecha_valor, rec
     campos = dict(actor_id=actor.pk,tipo=tipo,empresa_id=empresa_id,referencia=referencia,
                   fecha_valor=fecha_valor,recibido=dinero(recibido),huella=h)
     a = Acta.objects.select_for_update().filter(Q(referencia=referencia)|Q(huella=h)).first()
-    if a and (any(getattr(a,k)!=v for k,v in campos.items()) or a.seleccion != seleccion):
+    if a and (any(getattr(a,k)!=v for k,v in campos.items()) or
+              (a.seleccion != seleccion and (tipo != 'AGRUPADO' or a.aplicado_en))):
         raise ValidationError('La referencia o el soporte ya identifican otra instruccion.')
     if a and a.aplicado_en:
         return a
     a = a or Acta(**campos,seleccion=seleccion)
-    a.resumen = _resumen(a)
+    a.seleccion = seleccion
     if not a.pk:
         a.comprobante = comprobante
+    a.resumen = _resumen(a)
     a.save()
     return a
 
@@ -112,7 +117,7 @@ def _aplicar_cancelacion(a,actor,ahora):
         origen=breb_guard.ADMIN,metodo=HistorialPago.MetodoPago.TRANSFERENCIA_DIRECTA,
         usuario=actor,fecha=ahora,clase='CANCELACION_ANTICIPADA')
     usos = breb_guard.validar_guarda(op)
-    pago = HistorialPago.objects.create(credito=c,empresa_origen_id=a.empresa_id,registrado_por=actor,
+    pago = HistorialPago.objects.create(credito=c,empresa_origen_id=a.empresa_id,registrado_por=actor,acta_tesoreria=a,
         monto=total,referencia_pago=a.referencia,estado='EXITOSO',origen_registro=breb_guard.ADMIN,
         metodo_pago=op['metodo'],fecha_aplicacion=ahora,capital_abonado=Decimal(a.resumen['capital']),
         intereses_pagados=Decimal(a.resumen['interes']),notas=f'Acta de cancelacion {a.pk}')
@@ -152,7 +157,11 @@ def aplicar(*, actor, acta_id, revision_confirmada):
         raise ValidationError('La cartera cambio. Revisa la liquidacion.')
     breb_guard.bloquear_transferencias([a.referencia],[a.huella])
     ahora = timezone.now()
-    a.pagos_generados = _aplicar_cancelacion(a,actor,ahora)
+    if a.tipo == 'AGRUPADO':
+        from .tesoreria_agrupada import aplicar as distribuir
+        a.pagos_generados = distribuir(a,actor,ahora)
+    else:
+        a.pagos_generados = _aplicar_cancelacion(a,actor,ahora)
     a.aplicado_en = ahora
     a.save(update_fields=['aplicado_en','pagos_generados'])
     return a
