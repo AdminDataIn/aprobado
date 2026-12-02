@@ -232,6 +232,9 @@
                             </div>
                             <div class="info-item">
                                 <span class="info-label">Saldo Pendiente</span>
+                                {% if request.user.pk == 1 and request.user.is_superuser and credito.linea == 'LIBRANZA' and credito.estado == 'ACTIVO' and not credito.detalle_libranza.es_prestador_servicios %}
+                                <a href="{% url 'gestion:tesoreria_cancelar' credito.pk %}">Cancelar anticipadamente</a>
+                                {% endif %}
                                 <span class="info-value">${{ saldo_pendiente|default:"0"|intcomma }}</span>
                             </div>
                             <div class="info-item">
@@ -327,7 +330,8 @@
                                     <td class="text-end fw-bold">${{ cuota.valor_cuota|intcomma }}</td>
                                     <td class="text-end text-muted">${{ cuota.saldo_capital_pendiente|intcomma }}</td>
                                     <td class="text-center">
-                                        <i class="bi bi-check-circle-fill text-success" title="Pagada el {{ cuota.fecha_pago|date:'d/m/Y' }}"></i>
+                                        {% if cuota.extincion_anticipada_id %}Extinguida anticipadamente · aplicado ${{ cuota.monto_pagado|intcomma }}
+                                        {% else %}<i class="bi bi-check-circle-fill text-success" title="Pagada el {{ cuota.fecha_pago|date:'d/m/Y' }}"></i>{% endif %}
                                     </td>
                                 </tr>
                             {% endfor %}

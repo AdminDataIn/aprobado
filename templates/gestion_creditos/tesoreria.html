@@ -1,0 +1,31 @@
+{% extends "admin/base_site.html" %}
+{% block title %}{{ titulo }} | Aprobado{% endblock %}
+{% block content %}
+<h1>{{ titulo }}</h1>
+{% if credito %}<p>Crédito {{ credito.numero_credito }}</p>{% endif %}
+{% if form %}
+<form method="post" enctype="multipart/form-data">{% csrf_token %}
+{{ form.as_p }}
+{% block seleccion %}{% endblock %}
+<button type="submit">Revisar liquidación</button></form>
+{% endif %}
+{% if acta %}
+<p>Acta #{{ acta.pk }} · {{ acta.empresa }} · Fecha valor {{ acta.fecha_valor }} · Referencia {{ acta.referencia }}</p>
+<table><tbody>
+<tr><th>Transferencia recibida</th><td>{{ acta.recibido }}</td></tr>
+{% if acta.tipo == 'CANCELACION' %}
+<tr><th>Crédito</th><td>#{{ acta.seleccion.credito }}</td></tr>
+<tr><th>Capital insoluto</th><td>{{ acta.resumen.capital }}</td></tr>
+<tr><th>Interés causado pendiente</th><td>{{ acta.resumen.interes }}</td></tr>
+<tr><th>Interés futuro excluido</th><td>{{ acta.resumen.futuro }}</td></tr>
+<tr><th>Otros conceptos exigibles</th><td>{{ acta.resumen.otros }}</td></tr>
+{% endif %}
+<tr><th>Importe a aplicar</th><td>{{ acta.resumen.total }}</td></tr>
+<tr><th>Diferencia sin imputar (negativa: faltante)</th><td>{{ acta.resumen.diferencia }}</td></tr>
+</tbody></table>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if acta.aplicado_en %}<p>Aplicado: {{ acta.aplicado_en }}. Movimientos: {{ acta.pagos_generados|join:", " }}.</p>
+{% else %}<form method="post">{% csrf_token %}<input type="hidden" name="revision" value="{{ revision }}">
+<button type="submit">Confirmar aplicación</button></form>{% endif %}
+{% endif %}
+{% endblock %}

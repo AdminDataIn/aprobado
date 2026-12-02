@@ -1931,7 +1931,10 @@ def obtener_resumen_pagos_credito(credito, historial_pagos=None, *, exigir_traza
             trazas = {f['cuota_id']: f for f in filas}
             for pk, cuota in parciales.items():
                 f = trazas.get(pk)
-                if not exigir_traza_parcial and not (f and f['breb']):
+                if not exigir_traza_parcial and not (f and (f['breb'] or (
+                        credito.linea == Credito.LineaCredito.LIBRANZA and
+                        getattr(credito, 'detalle_libranza', None) and
+                        not credito.detalle_libranza.es_prestador_servicios))):
                     continue
                 if not f or f['monto'] != cuota.monto_pagado or not 0 <= f['capital'] <= cuota.capital_a_pagar:
                     if exigir_traza_parcial:

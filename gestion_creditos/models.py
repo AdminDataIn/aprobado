@@ -2242,6 +2242,8 @@ class HistorialEstado(models.Model):
 
 #? ----- Modelo de cuota de amortización -----
 class CuotaAmortizacion(models.Model):
+    extincion_anticipada = models.ForeignKey('OperacionTesoreriaLibranza', null=True, blank=True,
+                                             on_delete=models.PROTECT, related_name='cuotas_extinguidas')
     """
     Representa una única cuota en la tabla de amortización de un crédito.
     Se genera automáticamente cuando un crédito es aprobado.
@@ -2316,6 +2318,7 @@ class DetalleContablePago(models.Model):
     class MetodologiaCalculo(models.TextChoices):
         CUOTA_INTERES_PRIMERO = 'CUOTA_INTERES_PRIMERO', 'Interes primero sobre cuota'
         ABONO_CAPITAL_DIRECTO = 'ABONO_CAPITAL_DIRECTO', 'Abono directo a capital'
+        CANCELACION_ANTICIPADA = 'CANCELACION_ANTICIPADA', 'Cancelacion anticipada'
 
     pago = models.ForeignKey(
         HistorialPago,
@@ -2409,6 +2412,23 @@ class TransicionContencionBREB(models.Model):
 class VinculoCierrePagoBREB(models.Model):
     detalle = models.OneToOneField(PagoBREBDetalle, on_delete=models.PROTECT, related_name='vinculo_cierre')
     asiento = models.OneToOneField(DetalleContablePago, on_delete=models.PROTECT, related_name='cierre_breb')
+
+
+class OperacionTesoreriaLibranza(models.Model):
+    """Acta privada de transferencia. Un excedente pendiente no es un asiento."""
+    empresa = models.ForeignKey(Empresa, on_delete=models.PROTECT)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    tipo = models.CharField(max_length=24)
+    referencia = models.CharField(max_length=100, unique=True)
+    huella = models.CharField(max_length=64, unique=True)
+    comprobante = models.FileField(upload_to='tesoreria_libranza/%Y/%m/', storage=private_document_storage)
+    fecha_valor = models.DateField()
+    recibido = models.DecimalField(max_digits=14, decimal_places=2)
+    seleccion = models.JSONField()
+    resumen = models.JSONField()
+    pagos_generados = models.JSONField(default=list)
+    registrado_en = models.DateTimeField(auto_now_add=True)
+    aplicado_en = models.DateTimeField(null=True)
 
 
 class IdentidadAplicacionLibranza(models.Model):
