@@ -282,7 +282,7 @@ class PortalMinimoPrestadoresTest(TestCase):
         self.assertIn('valor_total_contrato', response.context['form'].errors)
         self.assertContains(response, 'value="1.20000000"')
         self.assertContains(response, 'resumen-errores-solicitud')
-        self.assertContains(response, 'Los PDF seleccionados en este intento no se guardaron.')
+        self.assertContains(response, 'Debe seleccionarse nuevamente.')
         self.assertEqual(response.context['form'].data['sesion_documental_id'],
                          payload['sesion_documental_id'])
         sesion = SesionCapturaDocumental.objects.get(pk=payload['sesion_documental_id'])
@@ -486,7 +486,7 @@ class PortalMinimoPrestadoresTest(TestCase):
         response = self.client.post('/solicitar/', payload, HTTP_HOST=self.host)
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'Debes elegir una empresa valida de la lista.')
+        self.assertContains(response, 'Selecciona una empresa de la lista')
         self.assertEqual(ContractorApplication.objects.count(), 0)
 
     def test_continuidad_abre_primer_paso_con_error_y_preserva_valores(self):
@@ -518,9 +518,45 @@ class PortalMinimoPrestadoresTest(TestCase):
                 self.assertEqual(formulario.data['valor_total_contrato'], payload['valor_total_contrato'])
                 self.assertEqual(formulario.fields['valor_total_contrato'].clean(
                     formulario['valor_total_contrato'].value()), Decimal(payload['valor_total_contrato']))
-                self.assertContains(response, 'Los PDF seleccionados en este intento no se guardaron.')
+                self.assertContains(response, 'Debe seleccionarse nuevamente.')
                 self.assertFalse(response.context['analisis_contractual_vigente'])
                 self.assertEqual(ContractorApplication.objects.count(), 0)
+
+    def test_resumen_cuenta_campos_y_estado_individual_de_reemplazo(self):
+        solicitud = self._crear_solicitud_completa_continuidad()
+        for cantidad, campos in enumerate((('empresa',), ('empresa', 'autoriza_consulta_centrales'),
+                                            ('empresa', 'autoriza_consulta_centrales', 'correo')), start=1):
+            with self.subTest(cantidad=cantidad):
+                payload = self._payload_solicitud()
+                payload.update(solicitud_id=str(solicitud.pk))
+                for campo in campos:
+                    payload[campo] = ''
+                response = self.client.post('/solicitar/', payload, HTTP_HOST=self.host)
+                self.assertEqual(len(response.context['errores_solicitud']), cantidad)
+                self.assertContains(response, f'Hay {cantidad} dato' + ('s' if cantidad > 1 else '') + ' por revisar.')
+                if cantidad > 1:
+                    self.assertContains(response, 'Debes aceptar la autorización para continuar')
+                self.assertTrue(response.context['identidad_guardada'])
+        payload['certificado_bancario'] = SimpleUploadedFile('nuevo.pdf', b'%PDF-1.4', 'application/pdf')
+        response = self.client.post('/solicitar/', payload, HTTP_HOST=self.host)
+        self.assertEqual(response.context['estados_pdf']['contrato_actual'], 'Guardado')
+        self.assertIn('anterior sigue guardada', response.context['estados_pdf']['certificado_bancario'])
+
+    def test_resumen_navegador_opcional(self):
+        import os
+        import subprocess
+        from pathlib import Path
+
+        if os.environ.get('PRUEBA_NAVEGADOR_FORMULARIO') != '1':
+            self.skipTest('Requiere Node y Playwright')
+        solicitud = self._crear_solicitud_completa_continuidad()
+        payload = self._payload_solicitud()
+        payload.update(solicitud_id=str(solicitud.pk), empresa='', autoriza_consulta_centrales='')
+        response = self.client.post('/solicitar/', payload, HTTP_HOST=self.host)
+        self.assertEqual(response.status_code, 200)
+        script = Path(__file__).parent / 'browser/test_resumen_validacion.cjs'
+        subprocess.run(['node', str(script), str(self.empresa.pk)], input=response.content,
+                       check=True, timeout=85)
 
     def test_continuidad_errores_multiples_orden_cronologico(self):
         self.client.force_login(self.usuario)
@@ -580,7 +616,8 @@ class PortalMinimoPrestadoresTest(TestCase):
         self.assertContains(response, 'data-analysis-valid="true"')
         self.assertContains(response, 'El análisis del contrato guardado sigue vigente.')
         self.assertEqual(len(response.context['documentos_guardados']), 4)
-        self.assertContains(response, 'data-documentos-guardados')
+        self.assertEqual(response.context['estados_pdf'], {
+            'contrato_actual': 'Guardado', 'certificado_bancario': 'Guardado'})
         self.assertFalse(response.context['archivos_sin_guardar'])
         self.assertContains(response, f'name="solicitud_id" value="{solicitud.pk}"')
         for campo in SolicitudPrestadorForm.MAPA_DOCUMENTOS:
@@ -775,6 +812,41 @@ class PortalMinimoPrestadoresTest(TestCase):
         self.assertContains(response, 'class="cp-history-list"')
         self.assertContains(response, 'class="cp-history-row"')
         self.assertNotContains(response, 'class="info-card-item"')
+
+    def test_mi_credito_no_ofrece_alta_bloqueada_por_otra_solicitud(self):
+        activa = self._crear_solicitud(self.usuario)
+        activa.estado = ContractorApplication.Estado.EN_EVALUACION
+        activa.save(update_fields=['estado'])
+        self._crear_solicitud(self.usuario, documento='222222222')
+        self.client.force_login(self.usuario)
+        self.assertEqual(self.client.get('/solicitar/', HTTP_HOST=self.host).url, '/mi-credito/')
+        response = self.client.get('/mi-credito/', HTTP_HOST=self.host)
+        self.assertNotContains(response, '>Nueva solicitud</a>')
+        self.assertNotContains(response, 'Aprobado Libranza')
+        self.assertContains(response, 'crédito digital para prestadores de servicios')
+
+    def test_mi_credito_no_confunde_importes_propuestos_con_simulacion_guardada(self):
+        solicitud = self._crear_solicitud(self.usuario)
+        self.client.force_login(self.usuario)
+        self._cargar_documentos_obligatorios(solicitud)
+
+        def timeline():
+            return self.client.get('/mi-credito/', HTTP_HOST=self.host).context['timeline_publico_principal']
+
+        sin_confirmar = timeline()
+        self.assertEqual(sin_confirmar['etapa_actual'], 3)
+        self.assertEqual(sin_confirmar['eventos'][-1]['estado'], 'PENDIENTE')
+        ContractorApplication.objects.filter(pk=solicitud.pk).update(
+            monto_simulado=solicitud.monto_solicitado, plazo_simulado_meses=solicitud.plazo_meses,
+            tasa_mensual_simulacion=Decimal('1.5'), version_configuracion_financiera_simulacion='qa',
+            simulada_en=timezone.now())
+        confirmado = timeline()
+        self.assertEqual(confirmado['etapa_actual'], 4)
+        self.assertEqual(confirmado['eventos'][-1]['estado'], 'ACTUAL')
+        solicitud.documentos.filter(tipo_documento='CONTRATO').delete()
+        incompleto = timeline()
+        self.assertEqual(incompleto['etapa_actual'], 2)
+        self.assertEqual(incompleto['eventos'][-1]['estado'], 'PENDIENTE')
 
     def test_nueva_solicitud_esta_en_encabezado_y_acciones_tienen_jerarquia(self):
         solicitud = self._crear_solicitud(self.usuario, monto='3000000', plazo=12)

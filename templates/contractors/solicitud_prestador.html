@@ -1,6 +1,14 @@
 {% extends "contractors/base.html" %}
 {% load l10n static %}
 {% block title %}Solicita tu Crédito | Prestadores de Servicios{% endblock %}
+{% block extra_css %}
+<style>
+  .formulario-prestador .revision-resumen {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.4rem 1rem;padding:.65rem .85rem;margin-bottom:1rem;border-left:3px solid #00848b;background:#edf7f8;color:#123450}
+  .revision-resumen[hidden] {display:none}
+  .revision-resumen button {background:transparent;border:0;color:#154e78;font:inherit;font-weight:600;cursor:pointer}
+  .formulario-prestador .errorlist,.formulario-prestador .frontend-error {margin:.25rem 0;padding:0;list-style:none;color:#943928;font-size:.9rem}
+</style>
+{% endblock %}
 {% block content %}
 <main class="form-container">
   {% include "contractors/components/breadcrumb.html" with current_label="Solicitud" %}
@@ -57,19 +65,12 @@
       >
         {% csrf_token %}
         {% if solicitud %}<input type="hidden" name="solicitud_id" value="{{ solicitud.id|unlocalize }}">{% endif %}
-        {% if errores_solicitud %}
-          <div class="alerta" id="resumen-errores-solicitud" role="alert" tabindex="-1">
-            <strong>No pudimos continuar. Estas observaciones corresponden al último envío; al continuar se validarán tus correcciones.</strong>
-            <ul>
-              {% for error in errores_solicitud %}
-                <li><a href="#{{ error.destino }}" data-error-step="{{ error.paso }}" data-error-target="{{ error.destino }}">{{ error.campo }}: {{ error.mensaje }}</a></li>
-              {% endfor %}
-            </ul>
-          </div>
-        {% endif %}
-        {% if archivos_sin_guardar %}
-          <p class="alerta">Los PDF seleccionados en este intento no se guardaron. Vuelve a seleccionarlos para enviarlos; si reemplazabas un documento, la versión anterior sigue guardada.</p>
-        {% endif %}
+        <div class="revision-resumen" id="resumen-errores-solicitud" tabindex="-1" {% if not errores_solicitud %}hidden{% endif %}>
+          <span role="status" id="revision-conteo">Hay {{ errores_solicitud|length }} dato{{ errores_solicitud|length|pluralize:"s" }} por revisar. Conservamos tu información guardada.</span>
+          <button type="button" id="revision-primer-campo">Ir al primer dato</button>
+          {% for error in errores_solicitud %}<span hidden data-error-name="{{ error.nombre }}" data-error-step="{{ error.paso }}" data-error-target="{{ error.destino }}"></span>{% endfor %}
+        </div>
+        {% if not form.error_revision_documental %}{{ form.non_field_errors }}{% endif %}
 
         <div class="form-step{% if paso_activo == 1 %} active{% endif %}" id="step-1" data-step="1">
           <h2 class="step-title">Información personal</h2>
@@ -120,17 +121,10 @@
         <div class="form-step{% if paso_activo == 2 %} active{% endif %}" id="step-2" data-step="2">
           <h2 class="step-title">Documentos obligatorios</h2>
           <p class="form-helper-text">Captura tu cédula y carga los documentos requeridos para validar tu solicitud.</p>
-          {% if documentos_guardados %}
-            <div class="alerta" data-documentos-guardados>
-              <strong>Documentos guardados. No necesitas volver a seleccionarlos:</strong>
-              <ul>{% for documento in documentos_guardados %}<li>{{ documento }}</li>{% endfor %}</ul>
-            </div>
-          {% endif %}
-          {% if captura_recuperada %}<p role="status">Ambas caras de tu cédula están recibidas y disponibles para este envío.</p>{% endif %}
           <div class="document-flow">
             <section class="document-section identity-document-section">
               {% if identidad_guardada %}
-              <div class="alerta" role="status"><strong>Cédula guardada</strong><p>Frente y reverso recibidos correctamente.</p></div>
+<p class="form-helper-text" role="status"><strong>Cédula guardada.</strong> Frente y reverso recibidos.</p>
               <details><summary>Volver a capturar</summary>
                 <p class="form-helper-text">Al guardar las nuevas fotos se reemplaza la evidencia anterior y se reprocesa su lectura documental. Revisa ambas caras antes de confirmar.</p>
                 {% include 'gestion_creditos/components/captura_handoff.html' with producto='PRESTADORES' %}
@@ -202,9 +196,8 @@
               <button type="button" class="document-action-button file-select-button open-file-btn" data-target="id_certificado_bancario">Seleccionar archivo</button>
               {{ form.certificado_bancario.errors }}
               {% if form.autoriza_apertura_pdf %}<label>{{ form.autoriza_apertura_pdf }} {{ form.autoriza_apertura_pdf.label }}</label>{% endif %}
-              <div class="document-compact-status" id="id_certificado_bancario_status">
-                <span class="status-icon">i</span>
-                <span class="status-value">Sin cargar</span>
+              <div class="document-compact-status" id="id_certificado_bancario_status" role="status">
+                <span class="status-value">{{ estados_pdf.certificado_bancario }}</span>
               </div>
               </div>
             </section>
@@ -224,9 +217,8 @@
               </div>
               {{ form.contrato_actual.errors }}
               <p class="form-helper-text">El PDF debe incluir la fecha o regla precisa de pago. Si el contrato no la indica, adjunta el contrato y su adenda en un &uacute;nico PDF y anal&iacute;zalo nuevamente. La periodicidad mensual por s&iacute; sola no define el calendario.</p>
-              <div class="contract-upload-status" id="id_contrato_actual_status">
-                <span class="status-icon">i</span>
-                <span class="status-value">Ningún archivo cargado todavía</span>
+<div class="contract-upload-status" id="id_contrato_actual_status" role="status">
+                <span class="status-value">{{ estados_pdf.contrato_actual }}</span>
               </div>
               <div class="authorization-card authorization-card-compact">
                 <strong>Autorización para análisis asistido</strong>
@@ -266,7 +258,7 @@
               </div>
               <div id="empresa_resultados" class="company-search-results" aria-live="polite"></div>
               <div id="empresa_selected_card" class="company-selected-card" style="display:none;" aria-live="polite"></div>
-              <p class="form-helper-text" id="empresa_helper_text">Debes elegir una empresa válida de la lista de resultados.</p>
+<p class="form-helper-text" id="empresa_helper_text" role="status"></p>
               {{ form.empresa.errors }}
             </div>
             <div class="form-field form-field-full">
@@ -347,9 +339,9 @@
             </div>
           </div>
           {% if form.reconciliacion %}
-          <p id="revision-importes-actualizada" hidden>Importes modificados. Al continuar se compararán de nuevo con el documento.</p>
+          <p id="revision-importes-actualizada" role="status" hidden>Datos modificados. Al continuar se compararán de nuevo con el documento.</p>
           <section class="authorization-card" aria-labelledby="reconciliacion-title">
-            <h3 id="reconciliacion-title">Revisa las diferencias del último envío</h3>
+            <h3 id="reconciliacion-title" tabindex="-1">Revisa las diferencias y confirma los datos</h3>
             <dl class="contract-analysis-data-list">
               {% for fila in form.reconciliacion %}
                 {% if fila.estado == 'DIFIERE' or fila.estado == 'DIFERENCIA_TEMPORAL' or fila.campo == 'nit_empresa' and fila.estado == 'NO_COMPARABLE' %}
@@ -363,6 +355,8 @@
               {% endfor %}
             </dl>
             {{ form.reconciliacion_token }}
+            {{ form.reconciliacion_token.errors }}
+            {{ form.confirma_discrepancias.errors }}
             <label>{{ form.confirma_discrepancias }} {{ form.confirma_discrepancias.label }}</label>
           </section>
           {% endif %}
@@ -475,24 +469,72 @@
     }
     formulario.addEventListener('captura:finalizada', () => mostrarPaso(2));
 
+    const resumen = document.getElementById('resumen-errores-solicitud');
+    const pendientes = new Map(Array.from(resumen.querySelectorAll('[data-error-name]'),
+      el => [el.dataset.errorName, {paso:Number(el.dataset.errorStep), destino:el.dataset.errorTarget}]));
+
+    function actualizarResumen() {
+      const n = pendientes.size;
+      resumen.hidden = !n;
+      const texto = n === 1 ? 'Hay 1 dato por revisar.' : 'Hay ' + n + ' datos por revisar.';
+      document.getElementById('revision-conteo').textContent = texto + ' Conservamos tu información guardada.';
+    }
+
+    function destinoCampo(campo) {
+      if (campo === selectEmpresa) return inputEmpresa;
+      if (campo.name.startsWith('documento_identidad_')) return document.getElementById('errores-captura-solicitud');
+      if (campo.type === 'file') return formulario.querySelector('[data-target="' + campo.id + '"].file-select-button');
+      return campo;
+    }
+
     function limpiarError(campo) {
-      if (!campo) return;
-      campo.classList.remove('campo-error');
-      const contenedor = campo.closest('.form-field') || campo.closest('.document-upload-card');
-      const previo = contenedor ? contenedor.querySelector('.frontend-error') : null;
+      if (!campo || !pendientes.has(campo.name)) return;
+      const destino = destinoCampo(campo);
+      const previo = document.getElementById(campo.id + '_error');
       if (previo) previo.remove();
+      pendientes.delete(campo.name);
+      if (destino) {
+        const ids = (destino.getAttribute('aria-describedby') || '').split(/\s+/).filter(id => id && id !== campo.id + '_error');
+        if (ids.length) destino.setAttribute('aria-describedby', ids.join(' '));
+        else destino.removeAttribute('aria-describedby');
+        if (!ids.some(id => id.endsWith('_error'))) destino.removeAttribute('aria-invalid');
+      }
+      campo.removeAttribute('aria-invalid');
+      actualizarResumen();
+    }
+
+    function vincularError(destino, error) {
+      if (!destino || !error) return;
+      destino.setAttribute('aria-invalid', 'true');
+      const ids = new Set((destino.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean));
+      ids.add(error.id);
+      destino.setAttribute('aria-describedby', Array.from(ids).join(' '));
     }
 
     function mostrarError(campo, mensaje) {
       if (!campo) return;
-      limpiarError(campo);
-      campo.classList.add('campo-error');
-      const error = document.createElement('p');
-      error.className = 'frontend-error';
-      error.textContent = mensaje;
-      const contenedor = campo.closest('.form-field') || campo.closest('.document-upload-card');
-      if (contenedor) contenedor.appendChild(error);
+      const destino = destinoCampo(campo);
+      if (!destino) return;
+      let error = document.getElementById(campo.id + '_error');
+      if (!error) {
+        error = document.createElement('p');
+        error.className = 'frontend-error';
+        error.id = campo.id + '_error';
+        if (destino.id === 'errores-captura-solicitud') destino.appendChild(error);
+        else destino.insertAdjacentElement('afterend', error);
+        error.textContent = mensaje;
+      }
+      vincularError(destino, error);
+      pendientes.set(campo.name, {paso:Number(campo.closest('.form-step').dataset.step), destino:campo.id});
+      actualizarResumen();
     }
+
+    formulario.addEventListener('change', function (e) {
+      const campo = e.target;
+      if (campo.name && campo.value && (campo.type !== 'checkbox' || campo.checked) && campo.validity.valid) {
+        limpiarError(campo);
+      }
+    });
 
     function valor(id) {
       const campo = document.getElementById(id);
@@ -519,7 +561,7 @@
       ];
       reglas.forEach(([id, patron, mensaje]) => {
         const campo = document.getElementById(id);
-        limpiarError(campo);
+        if (patron.test(valor(id))) limpiarError(campo);
         if (!patron.test(valor(id))) {
           mostrarError(campo, mensaje);
           valido = false;
@@ -537,7 +579,6 @@
         ['id_contrato_actual', 'Carga el contrato vigente en PDF.'],
       ].forEach(([id, mensaje]) => {
         const campo = document.getElementById(id);
-        limpiarError(campo);
         if (!campo || ((!campo.files || !campo.files.length) && campo.dataset.existing !== 'true')) {
           mostrarError(campo, mensaje);
           valido = false;
@@ -558,11 +599,7 @@
       if (numero === 2) return validarPasoDos();
       if (numero === 3) {
         if (!selectEmpresa || !selectEmpresa.value) {
-          if (helperEmpresa) {
-            helperEmpresa.textContent = 'Debes elegir una empresa válida de la lista de resultados.';
-            helperEmpresa.classList.add('is-error');
-          }
-          if (inputEmpresa) inputEmpresa.classList.add('campo-error');
+          mostrarError(selectEmpresa, 'Selecciona una empresa de la lista');
           return false;
         }
       }
@@ -572,7 +609,10 @@
     document.querySelectorAll('[data-next-step]').forEach((boton) => {
       boton.addEventListener('click', function () {
         const pasoActual = Number(boton.closest('.form-step')?.dataset.step || 1);
-        if (!validarPasoActual(pasoActual)) return;
+        if (!validarPasoActual(pasoActual)) {
+          enfocarPrimero(pasoActual);
+          return;
+        }
         mostrarPaso(Number(boton.dataset.nextStep));
       });
     });
@@ -590,7 +630,7 @@
         .map((option) => ({id: option.value, nombre: option.textContent.trim()}));
     }
 
-    function confirmarEmpresa(id, nombre) {
+    function confirmarEmpresa(id, nombre, inicial = false) {
       if (!selectEmpresa) return;
       const opcion = Array.from(selectEmpresa.options).find((item) => item.value === String(id));
       if (opcion && opcion.dataset.restriccion) {
@@ -603,7 +643,10 @@
         }
         return;
       }
+      const cambio = selectEmpresa.value !== String(id);
       selectEmpresa.value = id;
+      if (!inicial && cambio) invalidarRevision();
+      if (!inicial) limpiarError(selectEmpresa);
       if (inputEmpresa) {
         inputEmpresa.value = nombre;
         inputEmpresa.classList.remove('campo-error');
@@ -636,6 +679,7 @@
 
     function renderResultadosEmpresa() {
       if (!inputEmpresa || !resultadosEmpresa || !selectEmpresa) return;
+      if (selectEmpresa.value) invalidarRevision();
       selectEmpresa.value = '';
       if (indicadorEmpresa) indicadorEmpresa.classList.remove('visible');
       if (empresaSeleccionada) {
@@ -643,7 +687,7 @@
         empresaSeleccionada.innerHTML = '';
       }
       if (helperEmpresa) {
-        helperEmpresa.textContent = 'Debes elegir una empresa válida de la lista de resultados.';
+        helperEmpresa.textContent = '';
       }
       const consulta = inputEmpresa.value.trim().toLowerCase();
       resultadosEmpresa.innerHTML = '';
@@ -669,17 +713,12 @@
       const estado = campo ? document.getElementById(`${campo.id}_status`) : null;
       const archivo = campo && campo.files && campo.files[0];
       const yaExiste = campo && campo.dataset.existing === 'true';
-      if (!estado || (!archivo && !yaExiste)) return;
-      estado.classList.add('has-file');
-      const valorEstado = estado.querySelector('.status-value');
-      const icono = estado.querySelector('.status-icon');
-      if (valorEstado) {
-        valorEstado.textContent = campo.id === 'id_contrato_actual'
-          ? (archivo ? 'PDF seleccionado, todavía sin guardar' : 'Contrato guardado en la solicitud')
-          : 'OK';
-      }
-      if (icono) icono.textContent = '✓';
-      limpiarError(campo);
+      if (!estado) return;
+      const texto = estado.querySelector('.status-value');
+      if (!texto) return;
+      if (estado.dataset.inicial === undefined) estado.dataset.inicial = texto.textContent;
+      texto.textContent = archivo ? 'Seleccionado, pendiente de guardar' : estado.dataset.inicial;
+      estado.classList.toggle('has-file', !!archivo || yaExiste);
     }
 
     function detenerCamara() {
@@ -854,7 +893,7 @@
       selectEmpresa.classList.add('empresa-select-hidden');
       const opcionInicial = selectEmpresa.options[selectEmpresa.selectedIndex];
       if (selectEmpresa.value && opcionInicial) {
-        confirmarEmpresa(selectEmpresa.value, opcionInicial.textContent.trim());
+        confirmarEmpresa(selectEmpresa.value, opcionInicial.textContent.trim(), true);
       }
     }
     if (inputEmpresa) {
@@ -970,13 +1009,19 @@
       valor_pendiente_cobrar: {fuente: 'DERIVADO_DETERMINISTICAMENTE'},
     }, true);
     {% endif %}
-    const avisoRevision = document.getElementById('revision-importes-actualizada');
-    if (avisoRevision) camposMonedaContrato.forEach(campo => campo.addEventListener('input', () => {
-      avisoRevision.hidden = false;
+    function invalidarRevision() {
+      const aviso = document.getElementById('revision-importes-actualizada');
+      if (!aviso) return;
+      aviso.hidden = false;
       document.getElementById('reconciliacion-title').closest('section').hidden = true;
       formulario.elements.namedItem('confirma_discrepancias').checked = false;
       formulario.elements.namedItem('reconciliacion_token').value = '';
-    }));
+      if (pendientes.get('__all__')?.destino === 'reconciliacion-title') {
+        pendientes.delete('__all__');
+        actualizarResumen();
+      }
+    }
+    camposMonedaContrato.forEach(campo => campo.addEventListener('input', invalidarRevision));
     let revisionAnalisis = 0;
     async function ejecutarAnalisisContrato() {
       if (!botonAnalizarContrato || botonAnalizarContrato.disabled || analisisContratoEnCurso) return;
@@ -1075,22 +1120,24 @@
       });
     });
     actualizarBotonAnalisis();
-    function enfocarError(enlace) {
-      mostrarPaso(Number(enlace.dataset.errorStep));
-      const destino = document.getElementById(enlace.dataset.errorTarget);
-      const visible = destino && destino.getClientRects().length && !destino.closest('[hidden]');
-      const objetivo = visible ? destino : document.getElementById('resumen-errores-solicitud');
-      if (objetivo) {
-        objetivo.focus({preventScroll: true});
-        objetivo.scrollIntoView({block: 'center', behavior: 'smooth'});
-      }
+    function enfocarPrimero(paso) {
+      const orden = Array.from(pendientes.entries()).sort((a,b) => a[1].paso - b[1].paso);
+      const item = orden.find(([,e]) => !paso || e.paso === paso);
+      if (!item) return;
+      const [nombre, error] = item;
+      mostrarPaso(error.paso);
+      const campo = formulario.elements.namedItem(nombre);
+      const preferido = campo ? destinoCampo(campo) : document.getElementById(error.destino);
+      const objetivo = preferido && preferido.getClientRects().length ? preferido : resumen;
+      objetivo.focus({preventScroll:true});
+      objetivo.scrollIntoView({block:'center'});
     }
-    const enlacesError = Array.from(formulario.querySelectorAll('[data-error-step]'));
-    enlacesError.forEach((enlace) => enlace.addEventListener('click', function (event) {
-      event.preventDefault();
-      enfocarError(enlace);
-    }));
-    if (enlacesError.length) enfocarError(enlacesError[0]);
+    pendientes.forEach((error, nombre) => {
+      const campo = formulario.elements.namedItem(nombre);
+      if (campo) vincularError(destinoCampo(campo), document.getElementById(campo.id + '_error'));
+    });
+    document.getElementById('revision-primer-campo').addEventListener('click', () => enfocarPrimero());
+    enfocarPrimero();
   });
 </script>
 {% endblock %}

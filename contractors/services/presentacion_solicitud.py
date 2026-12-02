@@ -435,8 +435,9 @@ def construir_timeline_publico_solicitud(solicitud, progreso_documental, estado_
         (documento.updated_at for documento in documentos),
         default=None,
     )
-    simulacion_completa = bool(solicitud.monto_solicitado and solicitud.plazo_meses)
+    simulacion_completa = construir_condiciones_guardadas(solicitud)['disponible']
     documentos_completos = progreso_documental['completo']
+    etapa_actual = 2 if not documentos_completos else (3 if not simulacion_completa else 4)
 
     eventos = [
         {
@@ -472,11 +473,10 @@ def construir_timeline_publico_solicitud(solicitud, progreso_documental, estado_
         {
             'titulo': estado_publico['etiqueta'],
             'detalle': estado_publico['detalle'],
-            'estado': 'ACTUAL' if simulacion_completa else 'PENDIENTE',
-            'fecha': solicitud.updated_at if simulacion_completa else None,
+            'estado': 'ACTUAL' if etapa_actual == 4 else 'PENDIENTE',
+            'fecha': solicitud.updated_at if etapa_actual == 4 else None,
         },
     ]
-    etapa_actual = 2 if not documentos_completos else (3 if not simulacion_completa else 4)
     return {
         'eventos': eventos,
         'etapa_actual': etapa_actual,

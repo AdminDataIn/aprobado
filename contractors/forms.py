@@ -332,8 +332,8 @@ class SolicitudPrestadorForm(ConsentimientoCentralesMixin, forms.ModelForm):
         empty_label='Selecciona una empresa registrada',
         widget=forms.Select(attrs={'class': 'campo'}),
         error_messages={
-            'required': 'Debes elegir una empresa valida de la lista.',
-            'invalid_choice': 'Debes elegir una empresa valida de la lista.',
+            'required': 'Selecciona una empresa de la lista',
+            'invalid_choice': 'Selecciona una empresa de la lista',
         },
     )
 
@@ -416,6 +416,7 @@ class SolicitudPrestadorForm(ConsentimientoCentralesMixin, forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields['autoriza_consulta_centrales'].error_messages['required'] = 'Debes aceptar la autorización para continuar'
         self.metadata_contractual = getattr(self, 'metadata_contractual', {})
         agregar_opcion_pdf(self)
         self.fields['empresa'].widget = EmpresaSolicitudSelect(attrs={'class': 'campo'}, solicitud=self.instance)

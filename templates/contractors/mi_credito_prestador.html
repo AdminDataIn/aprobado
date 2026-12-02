@@ -13,7 +13,9 @@
             <h1 class="cp-title">Mi crédito</h1>
             <p class="cp-description">Consulta el avance, tus condiciones guardadas y las acciones disponibles.</p>
           </div>
-          <a class="cp-button cp-button--secondary cp-new-request" href="{% url 'contractors:solicitar' %}">Nueva solicitud</a>
+          {% if permite_nueva_solicitud %}
+            <a class="cp-button cp-button--secondary cp-new-request" href="{% url 'contractors:solicitar' %}">Nueva solicitud</a>
+          {% endif %}
         </header>
 
         <section class="cp-dashboard-hero" aria-labelledby="application-status-title">

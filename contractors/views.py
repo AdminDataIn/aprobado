@@ -44,7 +44,7 @@ from contractors.services.horizonte_simulacion import (
 from contractors.validators import documento_numerico
 from contractors.services.reconciliacion_contractual import confirmar_reconciliacion, reconciliar, saldo_es_derivado
 from contractors.services.extraccion_campos import ESQUEMA
-from contractors.services.continuidad_solicitud import bloquear_solicitante, solicitud_en_proceso
+from contractors.services.continuidad_solicitud import ESTADOS_EN_PROCESO, bloquear_solicitante, solicitud_en_proceso
 from contractors.services.pdf_bancario import LISTO as CERTIFICADO_LISTO, custodia_carga
 from contractors.services.solicitud import (
     actualizar_estado_documental,
@@ -361,7 +361,7 @@ def _contexto_continuidad_solicitud(request, form, solicitud, *, paso_error_gene
     }
     pasos = {campo: paso for paso, campos in campos_por_paso.items() for campo in campos}
     errores = []
-    for campo, mensajes in form.errors.items():
+    for campo in form.errors:
         general = campo == '__all__'
         paso = paso_error_general if general else pasos.get(campo, 4)
         destino = 'resumen-errores-solicitud' if general else form[campo].id_for_label
@@ -369,9 +369,9 @@ def _contexto_continuidad_solicitud(request, form, solicitud, *, paso_error_gene
             destino = 'errores-captura-solicitud'
         elif campo == 'empresa':
             destino = 'empresa_busqueda_visual'
-        for mensaje in mensajes:
-            errores.append({'paso': paso, 'destino': destino, 'mensaje': mensaje,
-                            'campo': 'Solicitud' if general else form[campo].label})
+        if general and getattr(form, 'error_revision_documental', False):
+            destino = 'reconciliacion-title'
+        errores.append({'paso': paso, 'destino': destino, 'nombre': campo})
     errores.sort(key=lambda error: error['paso'])
 
     existentes = set(solicitud.documentos.values_list('tipo_documento', flat=True)) if solicitud else set()
@@ -391,7 +391,17 @@ def _contexto_continuidad_solicitud(request, form, solicitud, *, paso_error_gene
             solicitud=solicitud,
         )
         analisis_vigente = not error
+    estados_pdf = {}
+    for campo in ('contrato_actual', 'certificado_bancario'):
+        guardado = form.MAPA_DOCUMENTOS[campo] in existentes
+        estado = 'Guardado' if guardado else 'Pendiente de cargar'
+        if campo in request.FILES:
+            estado = 'Debe seleccionarse nuevamente.'
+            if guardado:
+                estado += ' La versión anterior sigue guardada.'
+        estados_pdf[campo] = estado
     return {
+        'estados_pdf': estados_pdf,
         'paso_activo': errores[0]['paso'] if errores else (
             2 if solicitud and request.method == 'GET' and request.GET.get('revisar_contrato') == '1' else 1),
         'errores_solicitud': errores,
@@ -481,6 +491,7 @@ def solicitar_prestador_view(request):
             if not error_analisis:
                 evidencia, error_analisis = confirmar_reconciliacion(
                     form=form, evidencia=evidencia, actor=request.user, sesion=sesion_documental)
+                form.error_revision_documental = bool(error_analisis)
             if error_analisis:
                 form.add_error(None, error_analisis)
                 paso_error_general = 4 if hasattr(form, 'reconciliacion') else 2
@@ -927,6 +938,7 @@ def mi_credito_prestador_view(request):
         {
             'solicitudes_con_progreso': solicitudes_con_progreso,
             'solicitud_principal': solicitud_principal,
+            'permite_nueva_solicitud': not any(s.estado in ESTADOS_EN_PROCESO for s in solicitudes),
             'solicitudes_anteriores': solicitudes_con_progreso[1:],
             'estados_publicos': estados_publicos,
             'estado_publico_principal': estado_publico_principal,
