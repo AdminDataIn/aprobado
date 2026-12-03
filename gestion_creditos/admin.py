@@ -490,7 +490,7 @@ class EmpresaAdmin(admin.ModelAdmin):
 
     @admin.display(description='Tesoreria')
     def recaudo_agrupado(self, obj):
-        return format_html('<a href="{}">Registrar pago agrupado</a>',reverse('gestion:tesoreria_agrupado',args=[obj.pk]))
+        return format_html('<a href="{}">Registro de pago agrupado</a>',reverse('gestion:tesoreria_agrupado',args=[obj.pk]))
 
     form = EmpresaAdminForm
     inlines = (DocumentoEmpresaInline,)

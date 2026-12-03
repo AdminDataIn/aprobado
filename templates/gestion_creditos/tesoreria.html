@@ -6,6 +6,10 @@
 {% for a in recientes %}<a href="{% url 'gestion:tesoreria_acta' a.pk %}">#{{ a.pk }} · {% if a.aplicado_en %}Aplicada{% else %}Preparada{% endif %}</a> {% endfor %}</p>{% endif %}
 {% if credito %}<p>Crédito {{ credito.numero_credito }}</p>{% endif %}
 {% if form %}
+{% if pagos_empresa %}<details><summary>Comprobantes de pagos registrados</summary><ul>{% for p in pagos_empresa %}
+<li><a href="{% url 'gestion:pago_comprobante' p.pk %}">Pago #{{ p.pk }} · crédito #{{ p.credito_id }} · {{ p.monto }}</a></li>{% endfor %}</ul>
+{% if pagos_empresa.has_previous %}<a href="?pagina={{ pagos_empresa.previous_page_number }}">Anterior</a>{% endif %}
+{% if pagos_empresa.has_next %}<a href="?pagina={{ pagos_empresa.next_page_number }}">Siguiente</a>{% endif %}</details>{% endif %}
 <form method="post" enctype="multipart/form-data">{% csrf_token %}
 {{ form.as_p }}
 {% block seleccion %}{% endblock %}
@@ -25,7 +29,8 @@
 {% else %}
 {% for credito,cuota,valor in acta.seleccion.cuotas %}
 <tr><th>Crédito #{{ credito }} · cuota ID {{ cuota }}</th><td>{{ valor }}</td></tr>{% endfor %}
-{% if acta.seleccion.previo %}<tr><th>Pago previo #{{ acta.seleccion.previo }} (sin reaplicar)</th><td>{{ acta.resumen.nominal }}</td></tr>
+{% if acta.seleccion.previo %}{% for p in acta.resumen.previos %}<tr><th>Pago #{{ p.pago }} · registrado / imputado</th><td>{{ p.registrado }} / {{ p.imputado }}</td></tr>{% endfor %}
+<tr><th>Ya registrado (sin reaplicar)</th><td>{{ acta.resumen.nominal }}</td></tr>
 <tr><th>Ya imputado en cartera</th><td>{{ acta.resumen.imputado }}</td></tr>
 <tr><th>Sin imputar del pago previo</th><td>{{ acta.resumen.residuo_previo }}</td></tr>{% endif %}
 <tr><th>Resto del giro no distribuido</th><td>{{ acta.resumen.libre }}</td></tr>

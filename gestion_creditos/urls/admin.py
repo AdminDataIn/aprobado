@@ -14,6 +14,7 @@ from sme_operaciones import views as operaciones_sme
 app_name = 'gestion'
 
 urlpatterns = [
+    path('tesoreria/recaudo-agrupado/',tesoreria.empresas_agrupado,name='tesoreria_empresas'),
     path('tesoreria/actas/<int:pk>/soporte/',tesoreria.soporte,name='tesoreria_soporte'),
     path('empresa/<int:empresa_id>/recaudo-agrupado/',tesoreria.agrupado,name='tesoreria_agrupado'),
     path('credito/<int:credito_id>/cancelacion-anticipada/',tesoreria.cancelar,name='tesoreria_cancelar'),

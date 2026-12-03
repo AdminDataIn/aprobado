@@ -18,9 +18,13 @@ from .accounting import _split_capital_components
 from .preconciliacion_libranza import CERO, dinero, preliquidar, validar_libranza
 
 
+def es_operador(actor):
+    return (actor.is_authenticated and actor.pk == 1 and actor.is_staff and actor.is_superuser
+            and actor.is_active and not hasattr(actor, 'perfil_pagador'))
+
+
 def exigir_operador(actor):
-    if not (actor.is_authenticated and actor.pk == 1 and actor.is_staff and actor.is_superuser
-            and actor.is_active and not hasattr(actor, 'perfil_pagador')):
+    if not es_operador(actor):
         raise PermissionDenied
 
 
@@ -153,6 +157,9 @@ def aplicar(*, actor, acta_id, revision_confirmada):
     with a.comprobante.open('rb') as f:
         if calcular_hash_archivo(f) != a.huella:
             raise ValidationError('El soporte ya no corresponde al cotejado.')
+    # Serialize all attested receipt variants against other payment channels before revalidation.
+    if a.tipo == 'AGRUPADO' and a.resumen.get('previos'):
+        breb_guard.bloquear_transferencias([a.referencia],[a.huella]+[p['huella'] for p in a.resumen['previos']])
     if _resumen(a) != a.resumen:
         raise ValidationError('La cartera cambio. Revisa la liquidacion.')
     breb_guard.bloquear_transferencias([a.referencia],[a.huella])

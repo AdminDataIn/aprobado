@@ -17,7 +17,7 @@ from django.utils import timezone
 
 from gestion_creditos.models import (
     Credito, DetalleContablePago, HistorialPago, IdentidadAplicacionLibranza,
-    PagoBREB, ResolucionConflictoBREB, calcular_hash_archivo,
+    OperacionTesoreriaLibranza, PagoBREB, ResolucionConflictoBREB, calcular_hash_archivo,
 )
 from gestion_creditos.services.breb_payments import usuario_puede_revisar_pago_breb
 from .breb_operador import es_operador_universal
@@ -133,16 +133,23 @@ def _duplicado(operacion):
     coincidencias = IdentidadAplicacionLibranza.objects.filter(_seleccion_identidades(operacion))
     ids = _ids_cuotas(operacion)
     permitidos = set()
+    acta = None
+    if (operacion['origen'] == HistorialPago.OrigenRegistro.RECAUDO_ADMIN_AGRUPADO
+            and huella and grupo and re.fullmatch(r'tesoreria:[1-9][0-9]*', grupo)):
+        acta = OperacionTesoreriaLibranza.objects.filter(pk=grupo.split(':')[1],tipo='AGRUPADO',
+            aplicado_en__isnull=True,actor_id=operacion['ejecutor'],empresa_id=operacion['empresa'],
+            referencia=ref,huella=huella).first()
+        if acta and not any(c == operacion['credito'] and q in ids and Decimal(v)==Decimal(operacion['monto'])
+                            for c,q,v in acta.seleccion['cuotas']):
+            acta = None
     for registro in coincidencias.select_related('pago'):
-        if (operacion['origen'] == HistorialPago.OrigenRegistro.RECAUDO_ADMIN_AGRUPADO
-                and registro.pago.credito_id != operacion['credito'] and huella and registro.huella == huella):
-            # Only the prior payment already linked under lock to this exact transfer.
-            acta = getattr(registro.pago,'transferencia_conciliada',None)
-            if (acta and grupo == f'tesoreria:{acta.pk}' and acta.tipo == 'AGRUPADO'
-                    and acta.aplicado_en is None and acta.actor_id == operacion['ejecutor']
-                    and acta.empresa_id == operacion['empresa'] and acta.referencia == ref and acta.huella == huella
-                    and any(credito == operacion['credito'] and cuota in ids and Decimal(valor)==Decimal(operacion['monto'])
-                            for credito,cuota,valor in acta.seleccion['cuotas'])):
+        if acta and acta.pago_previo_id and registro.pago.credito_id != operacion['credito']:
+            principal = registro.pago_id == acta.pago_previo_id and registro.huella == huella
+            adicional = (registro.pago_id in acta.seleccion.get('adicionales',[]) and registro.referencia == ref
+                         and acta.seleccion.get('referencia_cotejada') == ref and any(
+                             p['pago'] == registro.pago_id and p['huella'] == registro.huella
+                             for p in acta.resumen.get('previos',[])))
+            if principal or adicional:
                 permitidos.add(registro.pago_id)
                 continue
         if (grupo and registro.grupo == grupo and

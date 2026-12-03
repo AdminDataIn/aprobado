@@ -1,0 +1,10 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<h1>Registro de pago agrupado</h1>
+<h2>Seleccionar empresa pagadora</h2>
+<ul>{% for e in empresas %}<li><a href="{% url 'gestion:tesoreria_agrupado' e.pk %}">{{ e.nombre }}</a></li>{% endfor %}</ul>
+<h2>Historial de recaudos agrupados</h2>
+<ul>{% for a in historial %}<li><a href="{% url 'gestion:tesoreria_acta' a.pk %}">Acta #{{ a.pk }} · {{ a.empresa }} · {{ a.fecha_valor }} · {{ a.recibido }}</a></li>{% empty %}<li>Sin actas</li>{% endfor %}</ul>
+{% if historial.has_previous %}<a href="?pagina={{ historial.previous_page_number }}">Anterior</a>{% endif %}
+{% if historial.has_next %}<a href="?pagina={{ historial.next_page_number }}">Siguiente</a>{% endif %}
+{% endblock %}

@@ -8,9 +8,45 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 from django.http import FileResponse
+from django.core.files import File
+from django.core.paginator import Paginator
+from django.db.models import Q
+from django.urls import reverse
 
-from gestion_creditos.models import Credito, CuotaAmortizacion, Empresa, OperacionTesoreriaLibranza as Acta
+from gestion_creditos.models import Credito, CuotaAmortizacion, Empresa, HistorialPago, OperacionTesoreriaLibranza as Acta
+from gestion_creditos.services.breb_guard import normalizar_ref
+from gestion_creditos.models import calcular_hash_archivo
 from gestion_creditos.services import tesoreria_libranza as servicio
+
+
+def recuperacion_manual(actor, credito, referencia, archivo):
+    detalle = getattr(credito,'detalle_libranza',None)
+    if not servicio.es_operador(actor) or credito.linea != 'LIBRANZA' or not detalle or detalle.es_prestador_servicios:
+        return None
+    empresa = credito.detalle_libranza.empresa_id
+    ref = normalizar_ref(referencia)
+    h = calcular_hash_archivo(archivo) if archivo else None
+    filtro = Q(referencia=ref) if ref else Q(pk__in=[])
+    pagos = Q(referencia_pago__iexact=ref) | Q(identidad_breb_guard__referencia=ref) if ref else Q(pk__in=[])
+    if h:
+        filtro |= Q(huella=h)
+        pagos |= Q(identidad_breb_guard__huella=h)
+    actas = Acta.objects.filter(filtro,empresa_id=empresa,actor=actor,tipo='AGRUPADO')
+    destino = reverse('gestion:tesoreria_agrupado',args=[empresa])
+    ids = list(actas.values_list('pk',flat=True)[:2])
+    if ids:
+        return reverse('gestion:tesoreria_acta',args=[ids[0]]) if len(ids)==1 else destino
+    previos = list(HistorialPago.objects.filter(pagos,credito__detalle_libranza__empresa_id=empresa,
+        credito__detalle_libranza__es_prestador_servicios=False,credito__linea='LIBRANZA',
+        estado='EXITOSO').order_by('pk').values_list('pk',flat=True)[:2])
+    if previos:
+        if len(previos)==1:
+            acta = Acta.objects.filter(empresa_id=empresa,actor=actor,tipo='AGRUPADO').filter(
+                Q(pago_previo_id=previos[0]) | Q(seleccion__adicionales__contains=previos)).first()
+            if acta:
+                return reverse('gestion:tesoreria_acta',args=[acta.pk])
+        return f'{destino}?previo={previos[0]}' if len(previos)==1 else destino
+    return None
 
 
 class TransferenciaForm(forms.Form):
@@ -21,10 +57,24 @@ class TransferenciaForm(forms.Form):
 
 
 class AgrupadoForm(TransferenciaForm):
-    previo = forms.IntegerField(label='ID del pago ya registrado (opcional)',min_value=1,required=False)
+    previo = forms.TypedChoiceField(label='Pago previo con el comprobante principal',coerce=int,empty_value=None,required=False)
+    adicionales = forms.TypedMultipleChoiceField(label='Otros pagos del mismo giro, sin reaplicar',
+        required=False,coerce=int)
+    referencia_cotejada = forms.CharField(label='Si vincula otros pagos, transcriba la referencia bancaria que verificó en todos los soportes',
+        required=False,max_length=100)
 
     def __init__(self,*args,empresa,**kwargs):
         super().__init__(*args,**kwargs)
+        self.fields['comprobante'].required = False
+        self.fields['comprobante'].help_text = 'Si indica un pago previo, puede reutilizar su comprobante privado.'
+        self.previos = HistorialPago.objects.filter(credito__detalle_libranza__empresa=empresa,
+            credito__linea='LIBRANZA',credito__detalle_libranza__es_prestador_servicios=False,
+            estado='EXITOSO',origen_registro__in=('REGISTRO_MANUAL_ADMIN','REGISTRO_MANUAL_PAGADOR')
+            ).exclude(comprobante='').order_by('-pk')
+        opciones = [(pk,f'Pago #{pk} · crédito #{c} · {v}')
+            for pk,c,v in self.previos.values_list('pk','credito_id','monto')]
+        self.fields['previo'].choices = [('', 'Sin pago previo')] + opciones
+        self.fields['adicionales'].choices = opciones
         self.cuotas = list(CuotaAmortizacion.objects.filter(pagada=False,credito__linea='LIBRANZA',
             credito__estado__in=('ACTIVO','EN_MORA'),credito__detalle_libranza__es_prestador_servicios=False,
             credito__detalle_libranza__empresa=empresa).select_related('credito')
@@ -38,24 +88,47 @@ class AgrupadoForm(TransferenciaForm):
 
 @staff_member_required
 @never_cache
+@require_http_methods(['GET'])
+def empresas_agrupado(request):
+    servicio.exigir_operador(request.user)
+    empresas = Empresa.objects.order_by('nombre').values('pk','nombre')
+    historial = Paginator(Acta.objects.filter(actor=request.user,tipo='AGRUPADO')
+                          .select_related('empresa').order_by('-pk'),25).get_page(request.GET.get('pagina'))
+    return render(request,'gestion_creditos/tesoreria_empresas.html',dict(empresas=empresas,historial=historial))
+
+
+@staff_member_required
+@never_cache
 @require_http_methods(['GET','POST'])
 def agrupado(request,empresa_id):
     servicio.exigir_operador(request.user)
     e = get_object_or_404(Empresa,pk=empresa_id)
-    form = AgrupadoForm(request.POST or None,request.FILES or None,empresa=e)
+    form = AgrupadoForm(request.POST or None,request.FILES or None,empresa=e,initial={'previo':request.GET.get('previo')})
     if form.is_valid():
         datos = form.cleaned_data
         cuotas = [[q.credito_id,q.pk,format(datos[f'cuota_{q.pk}'],'.2f')] for q in form.cuotas if datos[f'cuota_{q.pk}']]
         try:
-            a = servicio.preparar(actor=request.user,tipo='AGRUPADO',empresa_id=e.pk,
-                seleccion={'previo':datos['previo'],'cuotas':cuotas},**{k:datos[k] for k in TransferenciaForm.base_fields})
+            seleccion = {'previo':datos['previo'],'cuotas':cuotas}
+            if datos['adicionales']:
+                seleccion.update(adicionales=sorted(datos['adicionales']),
+                                 referencia_cotejada=normalizar_ref(datos['referencia_cotejada']))
+            campos = {k:datos[k] for k in TransferenciaForm.base_fields}
+            if campos['comprobante'] is None and datos['previo']:
+                previo = form.previos.get(pk=datos['previo'])
+                with previo.comprobante.open('rb') as f:
+                    campos['comprobante'] = File(f,name=Path(f.name).name)
+                    a = servicio.preparar(actor=request.user,tipo='AGRUPADO',empresa_id=e.pk,seleccion=seleccion,**campos)
+            else:
+                a = servicio.preparar(actor=request.user,tipo='AGRUPADO',empresa_id=e.pk,seleccion=seleccion,**campos)
             return redirect('gestion:tesoreria_acta',pk=a.pk)
         except ObjectDoesNotExist:
             form.add_error(None,'La referencia interna del pago no existe.')
         except ValidationError as exc:
             form.add_error(None,exc)
     recientes = Acta.objects.filter(empresa=e,actor=request.user,tipo='AGRUPADO').order_by('-pk')[:20]
-    return render(request,'gestion_creditos/tesoreria.html',dict(form=form,titulo=f'Registrar pago agrupado · {e}',recientes=recientes))
+    soportes = Paginator(form.previos,25).get_page(request.GET.get('pagina'))
+    return render(request,'gestion_creditos/tesoreria.html',dict(form=form,titulo=f'Registrar pago agrupado · {e}',
+                  recientes=recientes,pagos_empresa=soportes))
 
 
 @staff_member_required

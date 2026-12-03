@@ -682,6 +682,13 @@ def agregar_pago_manual_view(request, credito_id):
         if monto_decimal <= 0:
             raise ValueError("El monto debe ser positivo.")
 
+        from .tesoreria import recuperacion_manual
+        destino = recuperacion_manual(request.user,credito,request.POST.get('referencia_pago'),
+                                       request.FILES.get('comprobante'))
+        if destino:
+            messages.warning(request,'Transferencia ya registrada. No se aplicó otro pago; revise la conciliación.')
+            return redirect(destino)
+
         with transaction.atomic():
             referencia_pago = (
                 request.POST.get('referencia_pago')

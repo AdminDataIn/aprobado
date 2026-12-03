@@ -1,0 +1,4 @@
+{% load creditos_extras %}{% if request.user|operador_tesoreria %}
+{% if empresa_id %}<a class="btn btn-outline-primary" href="{% url 'gestion:tesoreria_agrupado' empresa_id %}">Registro de pago agrupado</a>
+{% else %}<a class="btn btn-outline-primary" href="{% url 'gestion:tesoreria_empresas' %}">Registro de pago agrupado</a>{% endif %}
+{% endif %}

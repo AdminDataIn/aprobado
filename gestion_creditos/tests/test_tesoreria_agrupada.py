@@ -131,3 +131,42 @@ class AgrupadoTest(TesoreriaFixture, TransactionTestCase):
         with connection.cursor() as c:
             c.execute("select count(*) from pg_trigger where tgname ~ '^breb_fence_[0-9]+$' and tgenabled='O'")
             self.assertEqual(c.fetchone()[0],14)
+
+    def test_dos_previos_abono_parcial_y_recuperacion(self):
+        from gestion_creditos.views.tesoreria import recuperacion_manual
+        from django.test import override_settings
+        segundo,_ = core.registrar_pago_credito(credito=self.items[0][0],monto=D('40000'),
+            referencia_pago='BANCO-AGRUPADO',metodo_pago='OFFLINE_MANUAL',origen_registro='REGISTRO_MANUAL_ADMIN',
+            usuario=self.actor,empresa=self.empresa,comprobante=self._pdf(contenido=b'%PDF-copia-recomprimida'))
+        c,q = self.items[1]
+        self.client.force_login(self.actor)
+        with override_settings(MANUAL_PAYMENT_AUTH_KEY='solo-prueba'):
+            resp = self.client.post(reverse('gestion:credito_agregar_pago',args=[c.pk]),
+                    dict(auth_key='solo-prueba',monto='20000',comprobante=self._pdf()))
+        url = reverse('gestion:tesoreria_agrupado',args=[self.empresa.pk])
+        self.assertEqual(resp.url,f'{url}?previo={self.previo.pk}')
+        self.assertIsNone(recuperacion_manual(self.pagador,c,'BANCO-AGRUPADO',None))
+        data = dict(previo=self.previo.pk,adicionales=[segundo.pk],referencia='BANCO-AGRUPADO',
+            fecha_valor=self.fecha.isoformat(),recibido='105000',**{f'cuota_{q.pk}':'20000'})
+        self.assertContains(self.client.post(url,data),'Coteja la referencia')
+        self.assertFalse(t.Acta.objects.exists())
+        data['referencia_cotejada']='BANCO-AGRUPADO'
+        self.assertContains(self.client.post(url,data,follow=True),'Confirmar aplicación')
+        a=t.Acta.objects.get()
+        self.assertEqual(HistorialPago.objects.count(),2)
+        self.assertEqual(D(a.resumen['nominal']),85000)
+        self.assertEqual(D(a.resumen['libre']),0)
+        pagos=HistorialPago.objects.filter(pk__in=[self.previo.pk,segundo.pk]).order_by('pk')
+        antes=list(pagos.values())
+        self.carrera(a)
+        self.assertEqual(antes,list(pagos.values()))
+        self.assertEqual(HistorialPago.objects.count(),3)
+        q.refresh_from_db()
+        self.assertFalse(q.pagada)
+        self.assertEqual(q.monto_pagado,20000)
+        self.assertEqual(recuperacion_manual(self.actor,c,'BANCO-AGRUPADO',None),
+                         reverse('gestion:tesoreria_acta',args=[a.pk]))
+        a.refresh_from_db()
+        with self.assertRaises(ValidationError):
+            self.agrupar(seleccion={'previo':segundo.pk,'cuotas':[[c.pk,q.pk,'1.00']]},
+                comprobante=self._pdf(contenido=b'%PDF-copia-recomprimida'),referencia='OTRO-INTENTO')

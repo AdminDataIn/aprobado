@@ -7,6 +7,38 @@ No hay autorizacion de despliegue ni de aplicacion de casos reales en esta fase.
 
 ## Uso
 
+### Actualizacion de navegacion y conciliacion multiple (base NOTIF 6f5654a7)
+
+Desde Dashboard o Cartera, abrir **Registro de pago agrupado** y elegir la
+empresa. Desde un credito de Libranza o la lista de empresas del Admin,
+el enlace conserva el contexto. La entrada general es
+`/gestion/tesoreria/recaudo-agrupado/`; incluye el historial paginado.
+El registro manual que reconoce una referencia o soporte no aplica otro pago.
+
+1. Elegir el pago con el comprobante principal o cargar el soporte de un
+   nuevo giro. Registrar la referencia bancaria real, fecha e importe total.
+2. Para vincular otras aplicaciones, abrir sus soportes privados, cotejar
+   folio bancario, origen, beneficiario, fecha e importe. Si algun dato
+   contradice la identidad del giro, **detenerse**. Dos archivos distintos
+   no se equiparan automaticamente. Seleccionar solo los pagos cotejados y
+   transcribir el folio comun. Se conserva evidencia por pago y operador.
+3. Introducir unicamente la distribucion pendiente en la primera cuota
+   abierta de la obligacion. Revisar el nominal previo, los asientos, los
+   importes ya imputados y el resto no distribuido. Un residuo **dentro**
+   de un pago anterior no vuelve a quedar disponible para un abono nuevo.
+4. Una confirmacion posterior requiere decision humana. El acta vuelve a
+   cotejar soportes, pagos y cuota bajo lock. No modificar actas aplicadas,
+   pagos previos ni comprobantes. Ante respuesta incierta, consultar el acta.
+
+Publicacion prioritaria solo con autorizacion independiente: comprobar base
+exacta, diff, respaldo recuperable y plan de migraciones vacio; publicar
+por fast-forward, ejecutar Django check y renovar solo los escritores web
+afectados. No migrar Prestadores ni cambiar permisos, triggers o contencion.
+Postcheck sin pagos: navegacion con operador autorizado, historial y salud
+de ambos productos. Si se revierte despues de usar conciliaciones multiples,
+no permitir confirmaciones con el codigo anterior, que desconoce los vinculos
+adicionales. Conservar actas y aplicar una correccion hacia adelante.
+
 - Solo el operador interno activo ID 1, staff y superusuario sin PerfilPagador.
   No se crean cuentas, permisos globales ni excepciones a la contencion.
 - Cancelacion: gestion del credito, **Cancelar anticipadamente**. Registrar

@@ -7,6 +7,12 @@ from decimal import Decimal
 register = template.Library()
 
 
+@register.filter
+def operador_tesoreria(user):
+    from gestion_creditos.services.tesoreria_libranza import es_operador
+    return es_operador(user)
+
+
 @register.filter(name='sum_attr')
 def sum_attr(queryset, attr_name):
     """
