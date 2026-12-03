@@ -7,6 +7,6 @@ class Migration(migrations.Migration):
     operations = [
         migrations.AddField(
             model_name='formalizacioncreditoprestador', name='firma_facial',
-            field=models.JSONField(blank=True, default=dict, editable=False),
+            field=models.JSONField(blank=True, default=dict, db_default={}, editable=False),
         ),
     ]

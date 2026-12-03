@@ -15,6 +15,20 @@ contractors.0025 (NOTIF) y gestion_creditos.0059 (Tesoreria).
 
 ## Upgrade
 
+El ensayo de recambio detecto SQLSTATE 23502 con el escritor NOTIF: el
+default Python no cubria INSERT de la version que desconoce firma_facial.
+La migracion 0026, aun inedita, conserva DEFAULT '{}'::jsonb NOT NULL en
+PostgreSQL; el modelo conserva tambien default=dict para nuevos objetos.
+El objeto vacio no es evidencia de identidad ni autoriza un desembolso.
+No se modifica ninguna migracion desplegada.
+
+Para el preflight de la ventana posterior, migrar una copia aislada de NOTIF
+y ejecutar la preparacion real de formalizacion con el escritor anterior y
+el nuevo sobre ese mismo esquema. Verificar en information_schema el default
+y NOT NULL, la fila creada sin evidencia y la conservacion de evidencia
+preexistente al actualizar otra columna. Repetir tras integrar sobre el HEAD
+que publique Tesoreria. No aplicar estas pruebas de escritura en produccion.
+
 Construir la base de referencia con el SHA NOTIF, respaldarla con pg_dump,
 restaurarla en otra base PostgreSQL aislada y revisar migrate --plan. Aplicar
 solo gestion_creditos.0060_custodia_abono_postfirma (depende de 0059) y la

@@ -127,6 +127,24 @@ class FixtureFacial:
 
 @override_settings(**CONFIG_FACIAL)
 class FirmaFacialTest(FixtureFacial, TestCase):
+    def test_default_persistente_no_acredita_identidad_ni_desembolso(self):
+        from django.db import connection
+        from contractors.services.postfirma import _validar_cierre_formalizacion
+        if connection.vendor != 'postgresql':
+            self.skipTest('Requiere el esquema PostgreSQL del release.')
+        f = self.formal
+        with connection.cursor() as cur:
+            cur.execute("SELECT column_default,is_nullable FROM information_schema.columns "
+                        "WHERE table_schema=current_schema() AND table_name=%s AND column_name='firma_facial'",
+                        [f._meta.db_table])
+            self.assertEqual(cur.fetchone(), ("'{}'::jsonb", 'NO'))
+        self.assertEqual(f.firma_facial,{})
+        type(f).objects.filter(pk=f.pk).update(estado=f.Estado.FIRMADO)
+        Pagare.objects.filter(pk=f.pagare_id).update(estado=Pagare.EstadoPagare.SIGNED)
+        with self.assertRaisesMessage(ValidationError,'identidad valida y completa'):
+            _validar_cierre_formalizacion(f.credito)
+        self.assertIsNone(f.credito.fecha_desembolso)
+
     def test_consentimiento_propio_csrf_y_no_envio_automatico(self):
         url = reverse('contractors:autorizar_firma_facial', args=[self.solicitud.pk, self.formal.pk],
                       urlconf='aprobado_web.urls_contractors')

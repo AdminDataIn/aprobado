@@ -982,7 +982,7 @@ class FormalizacionCreditoPrestador(models.Model):
     identidad_documento_validada = models.BooleanField(default=False)
     identidad_firmante_coincide = models.BooleanField(default=False)
     identidad_evidencia_hash = models.CharField(max_length=64, blank=True)
-    firma_facial = models.JSONField(default=dict, blank=True, editable=False)
+    firma_facial = models.JSONField(default=dict, db_default={}, blank=True, editable=False)
     intentos_firma = models.PositiveSmallIntegerField(default=0)
     enviada_firma_en = models.DateTimeField(null=True, blank=True)
     firmada_en = models.DateTimeField(null=True, blank=True)
