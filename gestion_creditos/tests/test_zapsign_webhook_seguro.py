@@ -82,6 +82,28 @@ class FixtureFirma:
 
 @override_settings(**CONFIG)
 class WebhookZapSignSeguroTest(FixtureFirma, TestCase):
+    @override_settings(ZAPSIGN_PRESTADORES_FACIAL_SANDBOX=True, ZAPSIGN_ENABLE_SELFIE_VALIDATION=False,
+                       ZAPSIGN_SELFIE_VALIDATION_TYPE='liveness-document-match',
+                       ZAPSIGN_AUTH_MODE='assinaturaTela', ZAPSIGN_SEND_LOCAL_EMAIL=False,
+                       ZAPSIGN_SEND_COPY_EMAILS=False)
+    def test_libranza_no_hereda_metodo_facial_de_prestadores(self):
+        from gestion_creditos.services.zapsign_client import enviar_pagare_a_zapsign
+
+        self.pagare.estado = Pagare.EstadoPagare.CREATED
+        self.pagare.zapsign_doc_token = ''
+        self.pagare.save(update_fields=['estado', 'zapsign_doc_token'])
+        with patch('gestion_creditos.services.zapsign_client.requests.post') as post:
+            post.return_value.json.return_value = {'token': 'solo-ensayo',
+                'signers': [{'sign_url': 'https://example.invalid/firma'}]}
+            enviado = enviar_pagare_a_zapsign(self.pagare, 'https://example.invalid/pagare')
+        self.assertEqual(enviado.estado, Pagare.EstadoPagare.SENT)
+        post.assert_called_once()
+        firmante, = post.call_args.kwargs['json']['signers']
+        self.assertEqual(firmante['auth_mode'], 'assinaturaTela')
+        for campo in ('selfie_validation_type', 'require_selfie_photo', 'require_document_photo',
+                      'require_document_validation'):
+            self.assertNotIn(campo, firmante)
+
     def test_autenticacion_antes_del_json_sin_http_ni_persistencia(self):
         with patch.object(ZapSignClient, 'consultar_documento') as api:
             for secreto in [None, '', 'incorrecto']:

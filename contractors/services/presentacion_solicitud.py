@@ -7,13 +7,21 @@ from contractors.models import (
     RequerimientoSubsanacionPrestador,
     RevisionManualPrestador,
 )
-from gestion_creditos.models import OrigenCreditoPrestador
+from gestion_creditos.models import Credito, OrigenCreditoPrestador
+from contractors.services import firma_facial
 
 
 ETIQUETAS_ESTADO_PUBLICO = {
+    'CREDITO_ACTIVO': 'Crédito activo',
+    'DESEMBOLSO_PENDIENTE': 'Desembolso pendiente',
     'FORMALIZACION_OPERATIVA_FINAL': 'Formalización operativa',
     'FIRMA_CONFIRMADA': 'Firma confirmada',
     'PENDIENTE_FIRMA': 'Firma pendiente',
+    'FIRMA_AUTORIZACION_SANDBOX': 'Documento de ensayo preparado',
+    'IDENTIDAD_EN_CURSO': 'Validación de identidad en curso',
+    'IDENTIDAD_FALLIDA': 'Identidad no validada',
+    'FIRMADO_SANDBOX': 'Formalización Sandbox completada',
+    'FIRMA_RECHAZADA': 'Firma rechazada',
     'IDENTIDAD_PENDIENTE': 'Validación de identidad',
     'ORIGINADA_EN_REVISION': 'Formalización en curso',
     'APROBADA_PARA_ORIGINAR': 'Validaciones superadas',
@@ -136,9 +144,43 @@ def construir_estado_publico_solicitud(solicitud):
                 ).first()
                 formalizacion = FormalizacionCreditoPrestador.objects.filter(
                     origen_credito_prestador=origen
-                ).first()
+                ).select_related('pagare').first()
                 if formalizacion:
+                    if firma_facial.modalidad(formalizacion):
+                        facial = formalizacion.firma_facial.get('estado')
+                        if formalizacion.error_codigo == 'FIRMA_RECHAZADA':
+                            return _estado('FIRMA_RECHAZADA', 'El firmante rechazó el documento.',
+                                           'El ensayo no se completó.', tono='advertencia')
+                        if formalizacion.estado == formalizacion.Estado.FIRMADO and facial == 'VERIFICADA':
+                            return _estado('FIRMADO_SANDBOX', 'Identidad validada y documento firmado.',
+                                           'Formalización Sandbox completada. No corresponde a un crédito ni desembolso.',
+                                           tono='favorable')
+                        if facial == 'FALLIDA':
+                            return _estado('IDENTIDAD_FALLIDA', 'No pudimos validar tu identidad.',
+                                           'La formalización de prueba no se completó.', tono='advertencia')
+                        if facial in ('EN_CURSO', 'EVIDENCIA_PENDIENTE'):
+                            return _estado('IDENTIDAD_EN_CURSO', 'Estamos verificando tu identidad.',
+                                           'El ensayo aún no está completado.')
+                        if facial == 'RESERVADA':
+                            return _estado('PENDIENTE_FIRMA', 'Estamos confirmando el envío.',
+                                           'No se creará un segundo documento mientras se verifica el envío.')
+                        if facial in ('AUTORIZADA', 'PENDIENTE_FIRMA'):
+                            return _estado('PENDIENTE_FIRMA', 'Firma de ensayo pendiente.',
+                                           'El reconocimiento facial se hace en ZapSign Sandbox.')
+                        estado = _estado('FIRMA_AUTORIZACION_SANDBOX', 'Documento de ensayo preparado.',
+                                         'Aún no se ha enviado a ZapSign Sandbox.')
+                        if firma_facial.entorno():
+                            estado['consentimiento_facial'] = firma_facial.TEXTO_AUTORIZACION
+                            estado['formalizacion_facial_id'] = formalizacion.pk
+                        return estado
                     if formalizacion.estado == FormalizacionCreditoPrestador.Estado.FIRMADO:
+                        estado_core = formalizacion.credito.estado
+                        if estado_core == Credito.EstadoCredito.ACTIVO:
+                            return _estado('CREDITO_ACTIVO', 'Tu crédito está activo.',
+                                           'El desembolso está registrado.', tono='favorable')
+                        if estado_core == Credito.EstadoCredito.PENDIENTE_TRANSFERENCIA:
+                            return _estado('DESEMBOLSO_PENDIENTE', 'Tu documento está firmado.',
+                                           'La transferencia aún no está confirmada.')
                         novedad = NovedadOperativaPrestador.objects.filter(
                             formalizacion=formalizacion
                         ).first()

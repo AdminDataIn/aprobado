@@ -60,6 +60,13 @@ class ComponentesFinancierosCredito:
         )
         return hashlib.sha256(contenido.encode('utf-8')).hexdigest()
 
+    def neto_previsto_prestador(self):
+        """In this formula all approved costs are financed, not withheld at payment."""
+        if self.version_formula != VERSION_FORMULA_PRESTADORES:
+            raise ValidationError('MUTUO_V2_NETO_SIN_REGLA_APROBADA')
+        validar_consistencia_componentes(self)
+        return self.monto_base
+
 
 @dataclass(frozen=True)
 class CuotaFinancieraCalculada:

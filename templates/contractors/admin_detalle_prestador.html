@@ -16,6 +16,7 @@
   </section>
 
   {% if origen_credito %}
+    {% if incidencia_abono %}<p>Antecedente de conciliación: se informó un importe distinto al neto previsto.</p>{% endif %}
   <section class="panel">
     <h2 class="titulo-seccion">Cierre financiero y postfirma</h2>
     <p>Estado del credito: <strong>{{ origen_credito.credito.get_estado_display }}</strong></p>

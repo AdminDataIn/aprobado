@@ -1,0 +1,126 @@
+                          CONTRATO DE MUTUO DE DINERO
+Con Autorización de Libranza / Descuento Directo y Mandato de Pago
+Art. 2221 y ss. C.C. · Ley 1527 de 2012 (mod. Ley 1902 de 2018) · Art. 422 CGP
+I. IDENTIFICACIÓN DE LAS PARTES
+Conste por el presente documento que, entre los suscritos, a saber:
+EL MUTUANTE (Acreedor):
+Nombre / Razón Social: {{mutuante_nombre}}
+C.C. / NIT: {{mutuante_nit}}
+Calidad: Entidad Operadora de Libranza
+Domicilio: {{mutuante_ciudad}}
+Representante Legal: {{mutuante_representante}}
+y de la otra parte:
+EL MUTUARIO (Deudor):
+Nombre completo: {{mutuario_nombre}}
+C.C. N.°: {{mutuario_documento}}
+Tipo de vínculo: {{tipo_vinculo}}
+Empleador / Contratante: {{empresa_contratante}}
+N.° Contrato / Vinculación: {{numero_contrato}}
+Cargo / Actividad: {{cargo}}
+Ingreso mensual neto: $ {{ingreso_neto}} (para verificación del 50%)
+Dirección: {{direccion}}
+Ciudad: {{ciudad}}
+Teléfono / Celular: {{telefono}}
+Correo electrónico: {{correo}}
+hemos convenido celebrar el presente Contrato de Mutuo de Dinero, que se regirá íntegramente por las cláusulas que se enuncian a continuación:
+II. CONDICIONES FINANCIERAS DE LA OPERACIÓN
+Monto desembolsado: $ {{monto_desembolsado}}
+Valor en letras: {{monto_letras}} M/Cte
+Tasa de interés corriente: {{tasa_interes}} % efectivo mensual (máx. legal vigente Superfinanciera)
+Tasa de interés de mora: {{tasa_mora}}  --  no pactable por encima de la tasa máxima legal certificada
+Número de cuotas: {{numero_cuotas}} cuotas
+Valor de cada cuota: $ {{valor_cuota}}
+Día de pago mensual: Día {{dia_pago}} de cada mes
+Fecha primer descuento: {{fecha_primer_descuento}}
+Fecha último pago: {{fecha_ultimo_pago}}
+Forma de pago principal: {{forma_pago}}
+Cuenta de abono: {{cuenta_abono}}
+Capacidad de descuento (laboral): El descuento pactado NO deja al trabajador con menos del 50% del salario neto
+III. CLÁUSULAS Y CONDICIONES
+CLÁUSULA PRIMERA  -  OBJETO: El MUTUANTE entrega al MUTUARIO en calidad de préstamo la suma de dinero descrita en la Sección II, valor que el MUTUARIO declara recibir a su entera satisfacción mediante el desembolso efectuado en la cuenta o medio de pago indicado. La entrega efectiva del dinero constituye plena prueba de la obligación dineraria aquí contraída y habilita la exigibilidad de la presente obligación.
+CLÁUSULA SEGUNDA  -  PLAZO Y FORMA DE PAGO: El MUTUARIO se obliga a restituir la suma prestada, más los intereses pactados, en el número de cuotas mensuales iguales señaladas en la Sección II. Cada cuota incluye amortización a capital e intereses corrientes liquidados sobre el saldo insoluto. El plan de pagos detallado hace parte integral de este contrato como Anexo N.° 1.
+CLÁUSULA TERCERA  -  INTERESES CORRIENTES Y DE MORA: Sobre el capital prestado se causarán intereses corrientes a la tasa indicada en la Sección II, la cual en ningún caso podrá superar la tasa máxima permitida legalmente conforme al numeral 2 del artículo 3 de la Ley 1527 de 2012 y las certificaciones periódicas de la Superintendencia Financiera de Colombia. En caso de mora  -- definida como el no pago de cualquier cuota en la fecha pactada --  se causarán adicionalmente intereses moratorios a la tasa máxima legal vigente, liquidados día a día sobre los saldos en mora, sin necesidad de requerimiento ni constitución en mora previa, por virtud de la estipulación expresa de este contrato (Art. 1617 C.C.).
+CLÁUSULA CUARTA  -  CLÁUSULA DE ACELERACIÓN: El MUTUANTE podrá declarar vencidos anticipadamente los plazos pendientes y exigir el pago total inmediato del saldo de capital e intereses causados, ante la ocurrencia de cualquiera de los siguientes eventos: (a) incumplimiento del pago de una (1) o más cuotas en la fecha pactada; (b) terminación, suspensión, no renovación, rescisión o cesión del contrato laboral o de prestación de servicios del MUTUARIO, que afecte el flujo de ingresos que respalda este crédito; (c) apertura de proceso de insolvencia o reorganización que comprometa la capacidad de pago del MUTUARIO; (d) incumplimiento de la obligación de reporte de novedades contractuales prevista en la Cláusula Octava del presente instrumento. La aceleración no opera automáticamente; requiere comunicación escrita del MUTUANTE al MUTUARIO.
+CLÁUSULA QUINTA  -  AUTORIZACIÓN EXPRESA E IRREVOCABLE DE LIBRANZA / DESCUENTO DIRECTO: De conformidad con el artículo 1 de la Ley 1527 de 2012 (modificado por la Ley 1902 de 2018), el MUTUARIO otorga AUTORIZACIÓN EXPRESA, ESCRITA E IRREVOCABLE al empleador o entidad contratante para que descuente de su salario o sus honorarios las cuotas pactadas y las transfiera directamente al MUTUANTE. Para el caso de contratos LABORALES, se deja constancia expresa que el descuento pactado no afecta el 50% del salario neto del trabajador ni el salario mínimo legal, dando cumplimiento al numeral 5 del artículo 3 de la Ley 1527 de 2012. Para el caso de contratos de PRESTACIÓN DE SERVICIOS, la presente autorización opera en los términos del mismo artículo 1 de la Ley 1527 de 2012 que expresamente incluye a los contratistas. Esta autorización no podrá ser revocada unilateralmente por el MUTUARIO durante la vigencia de la obligación (Art. 1959 C.C.).
+CLÁUSULA SEXTA  -  MANDATO DE PAGO EN CASO DE LIQUIDACIÓN O TERMINACIÓN DEL VÍNCULO: El MUTUARIO confiere MANDATO IRREVOCABLE al empleador o contratante para que, en caso de terminación del vínculo laboral o contractual por cualquier causa, retenga de la liquidación o pagos pendientes el saldo insoluto que certifique el MUTUANTE, y lo transfiera directamente a este. Este mandato se extiende a: honorarios pendientes de pago, actas de cobro no canceladas y cualquier suma líquida que resulte a favor del MUTUARIO al momento de la terminación del vínculo. El presente mandato se notificará al empleador o contratante mediante la suscripción del Documento N.° 2 (Autorización y Mandato de Pago). LÍMITE LEGAL: En ningún caso el mandato permitirá al empleador o contratante girar al MUTUANTE sumas que, para contratos laborales, correspondan a derechos irrenunciables del trabajador (Arts. 142 y 149 CST) o que vulneren el mínimo vital del contratista independiente (Sent. T-725/2014 Corte Constitucional).
+CLÁUSULA SÉPTIMA  -  SUBSIDIARIEDAD DEL PAGO DIRECTO: Si por cualquier razón  -- imputable o no al MUTUARIO --  el empleador o contratante omite, retrasa o efectúa parcialmente el descuento autorizado, el MUTUARIO queda obligado a pagar la cuota de manera directa al MUTUANTE dentro de los dos (2) días calendario siguientes a la fecha de pago pactada. La falla, omisión o error administrativo de la entidad pagadora no constituye caso fortuito ni fuerza mayor a favor del MUTUARIO, ni interrumpe la causación de intereses de mora. Esta cláusula reconoce que la obligación de pago es personal del MUTUARIO y que la libranza es solo el mecanismo principal de recaudo.
+CLÁUSULA OCTAVA  -  OBLIGACIÓN DE INFORMAR NOVEDADES CONTRACTUALES: El MUTUARIO se obliga a informar al MUTUANTE, dentro de las veinticuatro (24) horas siguientes a su ocurrencia, cualquier novedad sobre su vínculo laboral o contractual, tales como: terminación, suspensión, licencias no remuneradas, cambio de empleador, modificación de la cuantía de los honorarios o salario, inicio de proceso disciplinario con riesgo de desvinculación, cesión del contrato, o cualquier hecho que afecte el flujo de ingresos que respalda este crédito. El incumplimiento de este deber habilitará al MUTUANTE para activar la Cláusula de Aceleración previo aviso escrito.
+CLÁUSULA NOVENA  -  CUMPLIMIENTO DE OBLIGACIONES DE SEGURIDAD SOCIAL (Contratos de Prestación de Servicios): Cuando el MUTUARIO sea contratista independiente, se obliga a mantenerse al día en el pago de sus aportes al Sistema de Seguridad Social Integral (salud, pensión y riesgos laborales) y a presentar los comprobantes ante el contratante dentro de los plazos legales. El incumplimiento de esta obligación constituirá causal de aceleración del crédito, en tanto pone en riesgo la continuidad del contrato de prestación de servicios que respalda los pagos. Para contratos laborales, esta cláusula no aplica, pues los aportes son responsabilidad del empleador.
+CLÁUSULA DÉCIMA  -  REPORTE EN CENTRALES DE RIESGO Y TRATAMIENTO DE DATOS PERSONALES: De conformidad con la Ley 1266 de 2008 y la Ley 1581 de 2012, el MUTUARIO autoriza al MUTUANTE para: (a) consultar su información en las centrales de información financiera (CIFIN/TransUnion, DataCrédito Experian y demás operadores legalmente autorizados); (b) reportar y actualizar su comportamiento de pago, tanto positivo como negativo, durante la vigencia del crédito y por el término legal posterior a su extinción; (c) tratar sus datos personales con la finalidad exclusiva de la gestión, cobro y seguimiento del presente crédito. El MUTUARIO declara haber recibido la política de tratamiento de datos de la entidad operadora, conforme al artículo 5 de la Ley 1527 de 2012.
+CLÁUSULA DÉCIMA PRIMERA  -  GASTOS DE COBRANZA: Los gastos extrajudiciales y judiciales de cobranza, incluyendo honorarios de abogado tasados conforme a las tarifas del Consejo Superior de la Judicatura, serán de cargo del MUTUARIO en caso de incumplimiento. Esta estipulación no implica imposición de honorarios de abogado en cuantías no autorizadas por el juez competente, en atención al artículo 365 del Código General del Proceso.
+CLÁUSULA DÉCIMA SEGUNDA  -  MÉRITO EJECUTIVO: El presente contrato presta mérito ejecutivo por su sola presentación, de conformidad con el artículo 422 del Código General del Proceso, sin necesidad de reconocimiento de firma ni diligencia previa alguna. Junto con el estado de cuenta certificado por el MUTUANTE, constituirá título ejecutivo complejo suficiente para iniciar el proceso ejecutivo que corresponda.
+CLÁUSULA DÉCIMA TERCERA  -  DOMICILIO CONVENCIONAL Y LEY APLICABLE: Para los efectos judiciales del presente contrato, las partes acuerdan como domicilio convencional la ciudad donde tenga su sede principal el MUTUANTE. Este contrato se rige por las leyes de la República de Colombia: Código Civil, Código de Comercio, Código General del Proceso, Código Sustantivo del Trabajo (en lo aplicable), y la Ley 1527 de 2012 y sus modificaciones.
+CLÁUSULA DÉCIMA CUARTA  -  INTEGRALIDAD DEL ACUERDO: El presente contrato, junto con: (i) el Pagaré en Blanco y Carta de Instrucciones (Documento N.° 1) y (ii) la Autorización y Mandato de Pago (Documento N.° 2), constituyen una unidad jurídica inescindible que regula integralmente la operación de crédito. La invalidez de una cláusula no afecta las demás.
+IV. DECLARACIÓN DE VOLUNTAD DEL MUTUARIO
+El MUTUARIO declara haber leído, comprendido y aceptado íntegramente el contenido del presente contrato. La firma electrónica del MUTUARIO consignada al final del documento corresponde a su aceptación de este contrato y de la autorización y mandato de pago que se incorpora a continuación. La identificación del MUTUANTE consta en la Sección I.
+NOTAS LEGALES DE CUMPLIMIENTO OBLIGATORIO ANTES DE FIRMAR
+1. Límite de descuento (Ley 1527/2012, art. 3-5): Para trabajadores con contrato LABORAL, el descuento por libranza no puede dejar al trabajador con menos del 50% de su salario neto después de descuentos de ley. El salario mínimo es intocable salvo por libranza autorizada que NO afecte ese 50%.
+2. Contrato de PRESTACIÓN DE SERVICIOS: La Ley 1527/2012 (mod. 2018) incluye expresamente a los contratistas independientes. El descuento voluntario de honorarios es legal. Sin embargo, si los honorarios son la ÚNICA fuente de ingreso del contratista y equivalen al mínimo vital, un juez puede limitar el embargo (Sent. T-725/2014 Corte Constitucional). Esto aplica en cobro JUDICIAL, no en el descuento voluntario pactado aquí.
+3. La entidad operadora debe estar inscrita en el RUNEOL (Registro Único Nacional de Entidades Operadoras de Libranza) para operar válidamente.
+4. No se puede pactar tasa de interés que supere la tasa máxima legal certificada por la Superfinanciera. Verificar vigencia antes de diligenciar.
+5. El mandato de pago es irrevocable DURANTE LA VIGENCIA del crédito, pero solo se extiende a los ingresos del deudor disponibles conforme a ley.
+
+                  AUTORIZACIÓN IRREVOCABLE Y MANDATO DE PAGO
+I. DATOS DE LAS PARTES
+Ciudad y fecha: {{empresa_ciudad}}, {{fecha_firma}}
+Señores: {{empresa_nombre}}
+NIT: {{empresa_nit}}
+Representante Legal / Jefe de Nómina: {{empresa_representante}}
+Ciudad / Sede: {{empresa_ciudad}}
+ASUNTO: AUTORIZACIÓN EXPRESA, IRREVOCABLE Y PERMANENTE DE DESCUENTO Y MANDATO DE PAGO DIRECTO  --  OPERACIÓN DE LIBRANZA.
+Respetados señores: Yo, {{mutuario_nombre}}, mayor de edad, identificado(a) con C.C. N.° {{mutuario_documento}}, domiciliado(a) en {{ciudad}}, vinculado(a) con su entidad mediante {{tipo_vinculo}} N.° {{numero_contrato}}, me dirijo a ustedes con plena capacidad jurídica para otorgar la presente autorización irrevocable y permanente en los siguientes términos:
+II. DATOS DEL CRÉDITO Y BENEFICIARIO
+Entidad operadora beneficiaria: {{mutuante_nombre}}
+NIT Beneficiario: {{mutuante_nit}}
+N.° Registro RUNEOL: {{runeol_registro}}
+Monto total del crédito: $ {{monto_desembolsado}}
+Valor cuota mensual de descuento: $ {{valor_cuota}}
+Número de cuotas: {{numero_cuotas}} cuotas
+Fecha inicio descuento: {{fecha_primer_descuento}}
+Fecha fin descuento: {{fecha_ultimo_pago}}
+Cuenta de giro del beneficiario: {{cuenta_abono}}
+III. INSTRUCCIONES DETALLADAS
+PRIMERA  -  AUTORIZACIÓN DE DESCUENTO MENSUAL:
+Autorizo de forma EXPRESA, IRREVOCABLE y PERMANENTE a su entidad para que descuente de mi salario o mis honorarios netos, en cada período de pago, la suma de $ {{valor_cuota}} a favor de la entidad operadora de libranza indicada en la Sección II. Esta autorización comprende tanto los ingresos derivados de relaciones laborales (salarios) como de relaciones civiles o comerciales (honorarios), según el tipo de vínculo marcado en la Sección I.
+LÍMITE DE DESCUENTO PARA CONTRATOS LABORALES:
+Dejo constancia expresa que el monto autorizado para descuento cumple con el numeral 5 del artículo 3 de la Ley 1527 de 2012: el descuento no me deja con menos del 50% de mi salario neto después de los descuentos de ley, y no afecta el salario mínimo legal. El empleador deberá verificar este límite antes de efectuar el descuento en cada período. Si por cambios en el salario neto el descuento llegara a vulnerar este límite, el empleador deberá notificar al beneficiario y reducir el descuento al máximo legalmente permitido.
+SEGUNDA  -  MANDATO DE PAGO EN LIQUIDACIÓN DEFINITIVA:
+En caso de terminación del vínculo laboral o contractual por cualquier causa  -- renuncia, despido, vencimiento de plazo, no renovación, mutuo acuerdo o cualquier otra --  ordeno a su entidad que, del saldo que resulte a mi favor por concepto de salarios, honorarios, cesantías, intereses sobre cesantías, primas, vacaciones, comisiones, indemnizaciones o cualquier suma líquida pendiente, retenga y entregue directamente al beneficiario el saldo insoluto de la obligación que este certifique en comunicación escrita. El excedente que pudiere quedar, si lo hubiere, se me entregará directamente. IMPORTANTE: Este mandato no autoriza afectar derechos laborales irrenunciables del trabajador (Arts. 142 y 149 CST) ni sumar a la liquidación sumas que no correspondan legalmente.
+TERCERA  -  IRREVOCABILIDAD:
+La presente autorización y mandato son IRREVOCABLES durante la vigencia de la obligación crediticia, conforme al artículo 1959 del Código Civil y el artículo 6 de la Ley 1527 de 2012. No podrán ser modificados ni revocados por el suscrito sin autorización escrita del beneficiario. Cualquier solicitud de revocación que presente el suscrito deberá ser comunicada al beneficiario por la empresa antes de darle trámite, y la empresa no deberá suspender los descuentos hasta recibir instrucción del beneficiario o mandamiento judicial.
+CUARTA  -  SUBSIDIARIEDAD Y RESPONSABILIDAD DE LA EMPRESA PAGADORA:
+La empresa queda notificada de que la omisión, error o retraso en efectuar el descuento o la transferencia genera su responsabilidad solidaria frente al beneficiario, conforme a los parágrafos 1 y 2 del artículo 6 de la Ley 1527 de 2012. La entidad operadora deberá recibir el giro dentro de los tres (3) días hábiles siguientes al pago al trabajador o contratista.
+QUINTA  -  PRELACIÓN ENTRE DESCUENTOS:
+En caso de concurrencia de libranzas o descuentos, la empresa aplicará el orden cronológico de suscripción de cada libranza, conforme al artículo 6 de la Ley 1527 de 2012. No podrá priorizarse una libranza posterior sobre la presente sin autorización del beneficiario de esta, salvo mandamiento judicial en contrario.
+SEXTA  -  PROHIBICIÓN DE PAGO DIRECTO AL SUSCRITO (MIENTRAS EXISTA SALDO):
+La empresa queda instruida de no girar directamente al suscrito las sumas objeto del presente mandato mientras exista saldo pendiente de la obligación y sin haber cumplido primero con el descuento y giro al beneficiario. El giro al suscrito en contravención de esta instrucción activa la responsabilidad solidaria descrita en la Cláusula Cuarta.
+SÉPTIMA  -  CONFIRMACIÓN DE RECEPCIÓN POR LA EMPRESA:
+Solicito que, dentro de los cinco (5) días hábiles siguientes a la recepción del presente documento, la empresa envíe al beneficiario constancia escrita de su recepción y del trámite correspondiente. La ausencia de respuesta no constituye, por sí sola, constancia de aceptación expresa ni prueba de descuentos efectivamente practicados.
+IV. CUADRO RESUMEN DE INSTRUCCIONES OPERATIVAS PARA LA EMPRESA
+EVENTO
+INSTRUCCIÓN A EJECUTAR
+Pago mensual de nómina u honorarios
+Descontar la cuota pactada (respetando el 50% mínimo del salario neto para contrato laboral) y girar al beneficiario dentro de los 3 días hábiles siguientes.
+El descuento reduciría el salario neto por debajo del 50%
+Descontar solo hasta el límite legal permitido. Notificar al beneficiario del monto real descontado.
+Terminación / liquidación del vínculo
+Retener de la liquidación el saldo certificado por el beneficiario y girarlo antes del pago final al trabajador/contratista. No afectar derechos laborales irrenunciables.
+Omisión o error en el descuento
+Notificar al beneficiario dentro de las 24 horas siguientes. La omisión genera responsabilidad solidaria (Art. 6, Ley 1527/2012).
+Solicitud de revocación por el suscrito
+NO suspender descuentos. Notificar al beneficiario de inmediato. Esperar instrucción escrita del beneficiario o mandamiento judicial.
+Concurrencia de varias libranzas
+Aplicar orden cronológico de suscripción. No priorizar libranza posterior sin autorización del beneficiario.
+V. RATIFICACIÓN Y FIRMA ELECTRÓNICA DEL DEUDOR
+Yo, {{mutuario_nombre}}, identificado(a) con C.C. N.° {{mutuario_documento}}, ratifico de forma expresa la autorización de descuento y el mandato de pago dirigidos a {{empresa_nombre}}, NIT {{empresa_nit}}, a favor de {{mutuante_nombre}}. La empresa pagadora se identifica como destinataria de esta autorización y no figura como firmante de este instrumento. Mi firma electrónica comprende también el Contrato de Mutuo de Dinero que antecede.
+
+                         FIRMA ELECTRÓNICA DEL DEUDOR
+                              {{firma_mutuario}}
+                          Nombre: {{mutuario_nombre}}
+                       C.C. N.°: {{mutuario_documento}}
+
+NOTA LEGAL PARA LA EMPRESA PAGADORA
+La Ley 1527 de 2012 (art. 6) obliga a la entidad pagadora a deducir, retener y girar las sumas autorizadas por el asalariado o contratista. La negativa injustificada genera responsabilidad solidaria de la empresa con el deudor frente al operador de libranza.
+En ningún caso la empresa puede cobrar comisión o suma alguna por realizar el descuento (art. 4, Ley 1527/2012). La infracción genera sanción pecuniaria equivalente al doble del valor descontado.
+Para contratos LABORALES: el descuento no puede dejar al trabajador con menos del 50% del salario neto. El salario mínimo no es afectable (art. 3-5, Ley 1527/2012 y art. 149 CST).
+Para contratos de PRESTACIÓN DE SERVICIOS: el descuento voluntario de honorarios es legal. En cobro judicial sobre honorarios que sean única fuente de ingreso, aplicarán los límites del mínimo vital (Sent. T-725/2014 C. Const.).

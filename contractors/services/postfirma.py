@@ -4,6 +4,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 
 from contractors.models import FormalizacionCreditoPrestador
+from contractors.services.firma_facial import PLANTILLA
 from gestion_creditos.credit_services import gestionar_cambio_estado_credito
 from gestion_creditos.models import Credito, HistorialEstado, OrigenCreditoPrestador, Pagare
 
@@ -23,6 +24,16 @@ class ResultadoPostfirmaPrestador:
 def preparar_transferencia_credito_prestador(credito, *, actor):
     _exigir_actor(actor, PERMISO_PREPARAR_TRANSFERENCIA)
     credito = Credito.objects.select_for_update(of=('self',)).get(pk=credito.pk)
+    if FormalizacionCreditoPrestador.objects.filter(credito=credito, expedientes_mutuo_v2__isnull=False).exists():
+        raise ValidationError('MUTUO_V2_REQUIERE_CUSTODIA_FIRMADA')
+    return _preparar_transferencia_credito_prestador(credito, actor=actor)
+
+
+@transaction.atomic
+def _preparar_transferencia_credito_prestador(credito, *, actor):
+    _exigir_actor(actor, PERMISO_PREPARAR_TRANSFERENCIA)
+    credito = Credito.objects.select_for_update(of=('self',)).get(pk=credito.pk)
+    _excluir_ensayo(credito)
     clave = f'prestador:{credito.pk}:pendiente-transferencia:v1'
     historial = HistorialEstado.objects.filter(clave_idempotencia=clave).first()
     if historial:
@@ -51,9 +62,19 @@ def preparar_transferencia_credito_prestador(credito, *, actor):
 @transaction.atomic
 def confirmar_desembolso_credito_prestador(credito, *, comprobante, actor):
     _exigir_actor(actor, PERMISO_CONFIRMAR_DESEMBOLSO)
+    credito = Credito.objects.select_for_update(of=('self',)).get(pk=credito.pk)
+    if FormalizacionCreditoPrestador.objects.filter(credito=credito, expedientes_mutuo_v2__isnull=False).exists():
+        raise ValidationError('MUTUO_V2_REQUIERE_CONCILIACION_DE_ABONO')
+    return _confirmar_desembolso_credito_prestador(credito, comprobante=comprobante, actor=actor)
+
+
+@transaction.atomic
+def _confirmar_desembolso_credito_prestador(credito, *, comprobante, actor, fecha_calendario=None):
+    _exigir_actor(actor, PERMISO_CONFIRMAR_DESEMBOLSO)
     if comprobante is None:
         raise ValidationError('El comprobante de desembolso es obligatorio.')
     credito = Credito.objects.select_for_update(of=('self',)).get(pk=credito.pk)
+    _excluir_ensayo(credito)
     clave = f'prestador:{credito.pk}:desembolso-confirmado:v1'
     historial = HistorialEstado.objects.filter(clave_idempotencia=clave).first()
     if historial:
@@ -73,10 +94,18 @@ def confirmar_desembolso_credito_prestador(credito, *, comprobante, actor):
         usuario_modificacion=actor,
         comprobante=comprobante,
         componentes_financieros=componentes,
+        fecha_calendario=fecha_calendario,
         clave_idempotencia=clave,
     )
     credito.refresh_from_db()
     return ResultadoPostfirmaPrestador(credito, historial, False)
+
+
+def _excluir_ensayo(credito):
+    from django.db.models import Q
+    if FormalizacionCreditoPrestador.objects.filter(credito=credito).filter(
+            Q(pagare__version_plantilla=PLANTILLA) | ~Q(firma_facial={})).exists():
+        raise ValidationError('La homologacion no admite transferencia ni desembolso.')
 
 
 def _validar_cierre_formalizacion(credito):

@@ -12,7 +12,7 @@ from integrations.datacredito.exceptions import (
     DatacreditoTimeoutError,
 )
 from integrations.datacredito.http import crear_session_datacredito
-from integrations.datacredito.identificacion import homologar_tipo_identificacion
+from integrations.datacredito.identificacion import homologar_tipo_identificacion, validar_campos_titular
 from integrations.datacredito.settings import obtener_configuracion_datacredito
 
 
@@ -50,6 +50,7 @@ def consultar_historial_credito(entrada: EntradaHistorialCredito, session=None):
             json=payload,
             headers=headers,
             timeout=configuracion.timeout_seconds,
+            allow_redirects=False,
         )
     except requests.exceptions.Timeout as exc:
         raise DatacreditoTimeoutError(
@@ -66,7 +67,7 @@ def consultar_historial_credito(entrada: EntradaHistorialCredito, session=None):
             error_tipo='RED',
         ) from exc
 
-    if respuesta.status_code >= 400:
+    if not 200 <= respuesta.status_code < 300:
         if respuesta.status_code == 401:
             invalidar_token(token, SERVICIO_HISTORIAL)
         raise DatacreditoProviderError(
@@ -77,10 +78,15 @@ def consultar_historial_credito(entrada: EntradaHistorialCredito, session=None):
             error_tipo='HTTP_PROVEEDOR',
         )
 
-    cuerpo = respuesta.json()
+    try:
+        cuerpo = respuesta.json()
+        codigo = _buscar_response_code(cuerpo)
+    except (ValueError, TypeError):
+        raise DatacreditoProviderError('Respuesta HDC no interpretable.', servicio='historial',
+            etapa='PARSEO_JSON', http_status=respuesta.status_code, error_tipo='RESPUESTA_INVALIDA') from None
     return ResultadoHistorialCreditoRawSeguro(
         status_code=respuesta.status_code,
-        response_code=_buscar_response_code(cuerpo),
+        response_code=codigo,
         raw_sanitizado=_sanitizar_raw(cuerpo),
         metadata_segura={
             'endpoint': 'historial_credito',
@@ -91,6 +97,7 @@ def consultar_historial_credito(entrada: EntradaHistorialCredito, session=None):
 
 
 def _construir_payload_historial(entrada, configuracion):
+    validar_campos_titular(entrada.numero_identificacion, entrada.apellido)
     request_uuid = entrada.request_uuid or str(uuid.uuid4())
     fecha_hora = entrada.fecha_hora or timezone.now().astimezone(ZoneInfo('America/Bogota')).isoformat()
     canal_nombre = entrada.canal_origen_nombre or configuracion.credenciales_servicio_historial.channel_name
@@ -171,16 +178,20 @@ def _sanitizar_valor(valor, prohibidas):
 
 def _buscar_response_code(cuerpo):
     if not isinstance(cuerpo, dict):
-        return None
-    for clave in ('responseCode', 'response_code', 'codigoRespuesta'):
-        if clave in cuerpo:
-            return str(cuerpo[clave])
-    product_result = (cuerpo.get('ReportHDCplus') or {}).get('productResult')
-    if isinstance(product_result, dict):
-        for clave in ('responseCode', 'response_code', 'codigoRespuesta'):
-            if clave in product_result:
-                return str(product_result[clave])
-    return None
+        raise ValueError
+    informe = cuerpo.get('ReportHDCplus', {})
+    producto = informe.get('productResult', {}) if isinstance(informe, dict) else None
+    if not isinstance(producto, dict):
+        raise ValueError
+    valores = [obj[k] for obj in (producto, cuerpo) for k in ('responseCode', 'response_code', 'codigoRespuesta')
+               if k in obj]
+    if not valores or any(not (isinstance(v, (str, int)) and str(v).isascii() and str(v).isdigit()
+                               and 1 <= len(str(v)) <= 2) for v in valores):
+        raise ValueError
+    codigos = {str(v).zfill(2) for v in valores}
+    if len(codigos) != 1:
+        raise ValueError
+    return codigos.pop()
 
 
 def _enmascarar_documento(documento):

@@ -32,6 +32,7 @@ def _consultar_midecisor(entrada, tipo_persona, session=None):
             json=payload,
             headers=headers,
             timeout=configuracion.timeout_seconds,
+            allow_redirects=False,
         )
     except requests.exceptions.Timeout as exc:
         raise DatacreditoTimeoutError(
@@ -50,7 +51,7 @@ def _consultar_midecisor(entrada, tipo_persona, session=None):
             causa_clase=exc.__class__.__name__,
         ) from exc
 
-    if respuesta.status_code >= 400:
+    if not 200 <= respuesta.status_code < 300:
         try:
             codigo_funcional = _codigo_funcional_midecisor(respuesta.json())
         except ValueError:
@@ -69,6 +70,8 @@ def _consultar_midecisor(entrada, tipo_persona, session=None):
 
     try:
         cuerpo = respuesta.json()
+        if not isinstance(cuerpo, dict):
+            raise ValueError
     except ValueError as exc:
         raise DatacreditoProviderError(
             'Respuesta MiDecisor DataCredito no es JSON valido.',
@@ -77,7 +80,7 @@ def _consultar_midecisor(entrada, tipo_persona, session=None):
             http_status=respuesta.status_code,
             error_tipo='ERROR_PARSEO_JSON',
             causa_clase=exc.__class__.__name__,
-        ) from exc
+        ) from None
     response_code = _buscar_response_code(cuerpo)
     return ResultadoMiDecisorRawSeguro(
         status_code=respuesta.status_code,
@@ -103,11 +106,13 @@ def _sanitizar_raw(cuerpo):
         'documento',
         'numeroIdDigitado',
         'apellidoDigitado',
+        'apellidoRazonSocial',
+        'refresh_token',
         'access_token',
         'client_secret',
         'password',
     }
-    return _sanitizar_valor(cuerpo, prohibidas)
+    return _sanitizar_valor(cuerpo, {clave.casefold() for clave in prohibidas})
 
 
 def _sanitizar_valor(valor, prohibidas):
@@ -115,7 +120,7 @@ def _sanitizar_valor(valor, prohibidas):
         return {
             clave: _sanitizar_valor(subvalor, prohibidas)
             for clave, subvalor in valor.items()
-            if clave not in prohibidas
+            if str(clave).casefold() not in prohibidas
         }
     if isinstance(valor, list):
         return [_sanitizar_valor(item, prohibidas) for item in valor]

@@ -4,6 +4,7 @@ from copy import deepcopy
 from datetime import timedelta
 from decimal import Decimal
 from tempfile import TemporaryDirectory
+from pathlib import Path
 from unittest.mock import patch
 
 from dateutil.relativedelta import relativedelta
@@ -71,7 +72,8 @@ class FixturePipelineFinanciero:
     def setUp(self):
         storage = TemporaryDirectory(prefix='prestadores-e2e-')
         self.addCleanup(storage.cleanup)
-        override = override_settings(MEDIA_ROOT=storage.name, PRIVATE_DOCUMENTS_ROOT=storage.name)
+        override = override_settings(MEDIA_ROOT=str(Path(storage.name) / 'media'),
+                                     PRIVATE_DOCUMENTS_ROOT=str(Path(storage.name) / 'privado'))
         override.enable()
         self.addCleanup(override.disable)
         for target in ('requests.sessions.Session.request', 'httpx.Client.send',
@@ -83,9 +85,7 @@ class FixturePipelineFinanciero:
                        side_effect=AssertionError('Shadow no debe participar en decisiones'))
         shadow.start()
         self.addCleanup(shadow.stop)
-        self.usuario = get_user_model().objects.create_user(
-            username='prestador-sintetico-e2e', email='sintetico@example.invalid', password='Test-only-123!',
-        )
+        self.usuario = self.autenticar_titular()
         self.staff = get_user_model().objects.create_superuser(
             username='staff-sintetico-e2e', email='staff@example.invalid', password='Test-only-123!',
         )
@@ -104,7 +104,6 @@ class FixturePipelineFinanciero:
             politica_id=self.politica.pk, actor=self.staff, motivo='Solo base de tests desechable',
         )
         self.politica.refresh_from_db()
-        self.client.force_login(self.usuario)
         self.solicitud = self.crear_por_portal()
         if self.ingreso_automatico:
             from contractors.services.politica_ingreso_publicacion import publicar_politica_ingreso, adoptar_politica_ingreso
@@ -122,6 +121,13 @@ class FixturePipelineFinanciero:
             self.politica = nueva
         self.verificar_ingreso('10000000')
         mail.outbox.clear()
+
+    def autenticar_titular(self):
+        usuario = get_user_model().objects.create_user(
+            username='prestador-sintetico-e2e', email='sintetico@example.invalid', password='Test-only-123!',
+        )
+        self.client.force_login(usuario)
+        return usuario
 
     def verificar_ingreso(self, monto, *, solicitud=None, vigencia=30):
         solicitud = solicitud or self.solicitud

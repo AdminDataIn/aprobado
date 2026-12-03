@@ -27,7 +27,7 @@ from contractors.services.datacredito_evaluacion import (
     obtener_evaluacion_datacredito_prestador,
 )
 from gestion_creditos.models import Credito, CreditoLibranza, Empresa
-from integrations.datacredito.dto import ResultadoMiDecisorRawSeguro, TokenDatacredito
+from integrations.datacredito.dto import ResultadoHistorialCreditoRawSeguro, ResultadoMiDecisorRawSeguro, TokenDatacredito
 from integrations.datacredito.exceptions import (
     DatacreditoProviderError,
     DatacreditoTimeoutError,
@@ -432,6 +432,24 @@ class DatacreditoSnapshotV2Test(TestCase):
         self.assertNotIn('proxy', persistido.lower())
         self.assertNotIn('socks5h://', persistido)
         self.assertNotIn('usuario:clave', persistido)
+
+    @patch('contractors.datacredito.adapter.consultar_historial_credito')
+    def test_hdc_temporal_conserva_diagnostico_y_no_duplica_consumo(self, cliente):
+        cliente.return_value = ResultadoHistorialCreditoRawSeguro(
+            status_code=200, response_code='23',
+            raw_sanitizado={'ReportHDCplus': {'productResult': {'responseCode': '23'}}},
+        )
+        def evaluar():
+            return obtener_evaluacion_datacredito_prestador(
+                self.solicitud, servicio='historial', solicitado_por=self.usuario)
+
+        primero, repetido = evaluar(), evaluar()
+        snapshot = ConsultaDatacreditoSnapshot.objects.get(pk=primero.snapshot_id)
+        self.assertEqual((snapshot.estado, snapshot.codigo_http, snapshot.codigo_funcional),
+                         ('ERROR_TRANSITORIO', 200, '23'))
+        self.assertEqual(snapshot.resultado_normalizado, {})
+        self.assertEqual(primero.snapshot_id, repetido.snapshot_id)
+        cliente.assert_called_once()
 
     @patch('contractors.datacredito.adapter.consultar_midecisor_persona_natural')
     def test_error_funcional_conserva_diagnostico_sin_raw_y_reutiliza_intento(self, cliente):

@@ -150,10 +150,21 @@ def adoptar_politica_ingreso(*, solicitud_id, politica_id, actor, motivo, reserv
             raise ValidationError('La reserva al adoptar requiere un mandato V3.')
     from contractors.services.archivo_solicitud import bloquear_solicitud_activa
     solicitud = bloquear_solicitud_activa(solicitud_id)
+    from contractors.services.orquestacion_evaluacion import _objetivo_piloto, _piloto_permitido
+    if _objetivo_piloto() and (not reservar_al_adoptar or not _piloto_permitido(solicitud.pk)
+                               or actor.pk == solicitud.usuario_id):
+        raise ValidationError('La adopcion no corresponde al piloto individual autorizado.')
     if ingreso_automatico_aplica(solicitud, politica):
-        if reservar_al_adoptar and not solicitud.evaluacion_jobs.filter(contexto__version_politica=politica.version_politica).exists():
+        jobs = solicitud.evaluacion_jobs.filter(contexto__version_politica=politica.version_politica)
+        if _objetivo_piloto():
+            jobs = jobs.filter(contexto__piloto_v3=solicitud.pk)
+        if reservar_al_adoptar and not jobs.exists():
             raise ValidationError('La politica ya fue adoptada sin reserva; no se reprocesa.')
         return solicitud
+    if _objetivo_piloto() and not CambioPoliticaScorePrestadorAudit.objects.filter(
+            politica_nueva=politica, snapshot_nuevo__ingreso_publicado=True, politica_anterior__activa=True,
+            politica_anterior__version_politica=solicitud.version_politica_simulacion).exists():
+        raise ValidationError('La simulacion no pertenece a la politica de origen publicada.')
     if (not politica.politica_ingreso_evaluable or not _publicada(politica)
             or politica.fecha_vigencia_desde > timezone.localdate()
             or (politica.fecha_vigencia_hasta and politica.fecha_vigencia_hasta < timezone.localdate())):
@@ -194,7 +205,7 @@ def adoptar_politica_ingreso(*, solicitud_id, politica_id, actor, motivo, reserv
     )
     if reservar_al_adoptar:
         from contractors.services.orquestacion_evaluacion import reservar_evaluacion_automatica
-        job = reservar_evaluacion_automatica(solicitud)
+        job = reservar_evaluacion_automatica(solicitud, desde_adopcion=True)
         if job is None or not job.actor.has_perm('contractors.can_decide_contractor_internal_approval'):
             raise ValidationError('Reserva no disponible; adopcion no aplicada.')
     return solicitud

@@ -109,6 +109,7 @@ def gestionar_cambio_estado_credito(
     clave_idempotencia=None,
     por_recaudo_breb=False,
     diferir_aviso_pago=False,
+    fecha_calendario=None,
 ):
     """
     Centraliza todos los cambios de estado de un crédito, registrando el historial.
@@ -142,7 +143,7 @@ def gestionar_cambio_estado_credito(
         and componentes_financieros is not None
     )
     if activacion_prestador:
-        activar_credito(credito, componentes_financieros=componentes_financieros)
+        activar_credito(credito, componentes_financieros=componentes_financieros, fecha_calendario=fecha_calendario)
 
     credito.estado = nuevo_estado
     credito.save()
@@ -877,7 +878,7 @@ def calcular_total_en_mora(creditos=None):
 def get_admin_dashboard_context(user, request=None):
     return _dashboard_get_admin_dashboard_context(user, request=request)
 
-def activar_credito(credito, componentes_financieros=None):
+def activar_credito(credito, componentes_financieros=None, *, fecha_calendario=None):
     """
     Activa un crédito generando todos los cálculos financieros y la tabla de amortización.
 
@@ -914,7 +915,7 @@ def activar_credito(credito, componentes_financieros=None):
                 'Un credito de prestador solo puede activarse desde pendiente de transferencia.'
             )
         return _activar_credito_con_componentes_financieros(
-            credito, componentes_financieros
+            credito, componentes_financieros, fecha_calendario=fecha_calendario
         )
     if hasattr(credito, 'origen_prestador'):
         raise ValidationError(
@@ -1068,7 +1069,7 @@ def activar_credito(credito, componentes_financieros=None):
         f"Total a pagar: ${total_a_pagar:,.2f}"
     )
 
-def _activar_credito_con_componentes_financieros(credito, componentes):
+def _activar_credito_con_componentes_financieros(credito, componentes, *, fecha_calendario=None):
     from gestion_creditos.services.condiciones_financieras import (
         CENTAVO,
         generar_plan_financiero,
@@ -1112,7 +1113,7 @@ def _activar_credito_con_componentes_financieros(credito, componentes):
     credito.total_a_pagar = componentes.total_a_pagar
     credito.saldo_pendiente = componentes.capital_total_financiado
     credito.capital_pendiente = componentes.monto_base
-    hoy = timezone.now().date()
+    hoy = fecha_calendario or timezone.now().date()
     credito.fecha_proximo_pago = obtener_fecha_primera_cuota_credito(credito, hoy)
     if not credito.fecha_desembolso:
         credito.fecha_desembolso = timezone.now()

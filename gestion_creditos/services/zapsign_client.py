@@ -3,6 +3,9 @@ Cliente para integración con ZapSign API.
 Maneja el envío de documentos para firma electrónica.
 """
 
+import base64
+import json
+import re
 import requests
 import logging
 from typing import Dict, Optional
@@ -71,6 +74,8 @@ class ZapSignClient:
         external_id: Optional[str] = None,
         require_identity_validation: Optional[bool] = None,
         require_document_validation: bool = False,
+        prestadores_facial_ref: Optional[str] = None,
+        pdf_ensayo_sandbox: Optional[bytes] = None,
     ) -> Dict:
         """
         Crea un documento en ZapSign para firma.
@@ -148,6 +153,24 @@ class ZapSignClient:
         if external_id:
             payload["external_id"] = str(external_id)[:255]
 
+        facial = prestadores_facial_ref is not None or pdf_ensayo_sandbox is not None
+        if facial:
+            from contractors.services.firma_facial import METODO
+            if (self.base_url != "https://sandbox.api.zapsign.com.br/api/v1" or self.environment != 'sandbox'
+                    or url_pdf or not external_id or not enable_selfie_validation or not require_document_validation
+                    or not isinstance(prestadores_facial_ref, str) or not re.fullmatch(r'[0-9a-f]{64}', prestadores_facial_ref)
+                    or not isinstance(pdf_ensayo_sandbox, bytes) or len(pdf_ensayo_sandbox) > 1024 * 1024
+                    or not pdf_ensayo_sandbox.startswith(b'%PDF-')):
+                raise ZapSignAPIError('Parametros de firma facial Sandbox no admitidos')
+            del payload['url_pdf']
+            payload['base64_pdf'] = base64.b64encode(pdf_ensayo_sandbox).decode('ascii')
+            payload['allow_refuse_signature'] = True
+            payload['disable_signer_emails'] = True
+            signer_payload.update(selfie_validation_type=METODO, lock_name=True, lock_email=True,
+                                  external_id=prestadores_facial_ref, send_automatic_email=False)
+            # Do not let the legacy document-validation option choose a different method.
+            signer_payload.pop('require_document_validation', None)
+
         try:
             logger.info(f"Enviando documento a ZapSign: {nombre}")
             logger.info(
@@ -160,9 +183,12 @@ class ZapSignClient:
                 endpoint,
                 json=payload,
                 headers=self._get_headers(),
-                timeout=30
+                timeout=30,
+                **({'allow_redirects': False} if facial else {}),
             )
 
+            if facial and response.status_code not in (200, 201):
+                raise ZapSignAPIError('Creacion facial no confirmada')
             response.raise_for_status()
             data = response.json()
 
@@ -180,9 +206,31 @@ class ZapSignClient:
             raise ZapSignAPIError(error_msg)
 
         except Exception as e:
-            error_msg = f"Error inesperado: {str(e)}"
+            error_msg = "Respuesta facial no confirmada" if facial else f"Error inesperado: {str(e)}"
             logger.error(error_msg)
             raise ZapSignAPIError(error_msg)
+
+    def consultar_historial_facial(self, doc_token):
+        if (self.environment != 'sandbox' or self.base_url != 'https://sandbox.api.zapsign.com.br/api/v1'
+                or not isinstance(doc_token, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', doc_token)):
+            raise ZapSignAPIError('Contexto del historial facial invalido')
+        try:
+            with requests.get(f'{self.base_url}/docs/signer-log/{doc_token}', params={'download_pdf': 'false'},
+                              headers=self._get_headers(), timeout=10, allow_redirects=False,
+                              stream=True) as respuesta:
+                if respuesta.status_code != 200:
+                    raise ZapSignAPIError('Historial facial no disponible')
+                data = bytearray()
+                for bloque in respuesta.iter_content(chunk_size=8192):
+                    data.extend(bloque)
+                    if len(data) > 262144:
+                        raise ZapSignAPIError('Historial facial supera limite')
+                filas = json.loads(data)
+                if not isinstance(filas, list):
+                    raise ZapSignAPIError('Historial facial no reconocido')
+                return filas
+        except (requests.RequestException, ValueError):
+            raise ZapSignAPIError('Historial facial no disponible') from None
 
     def consultar_documento(self, doc_token: str) -> Dict:
         """

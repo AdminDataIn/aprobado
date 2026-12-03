@@ -2,6 +2,7 @@ import logging
 import hashlib
 
 import requests
+from django.conf import settings
 from django.core.cache import cache
 
 from integrations.datacredito.dto import TokenDatacredito
@@ -14,6 +15,7 @@ from integrations.datacredito.exceptions import (
 )
 from integrations.datacredito.http import crear_session_datacredito
 from integrations.datacredito.settings import (
+    HISTORIAL_URLS, MIDECISOR_URLS, REVOKE_TOKEN_URLS, TOKEN_URLS,
     obtener_configuracion_datacredito,
     obtener_credenciales_oauth as obtener_credenciales_oauth_configuracion,
 )
@@ -48,6 +50,12 @@ def validar_consumo_real_habilitado(configuracion=None):
         raise DatacreditoProviderDisabled(
             'DataCredito real esta deshabilitado por DATACREDITO_REAL_ENABLED=False.'
         )
+    ambiente = str(getattr(settings, 'DATACREDITO_ENVIRONMENT', '')).lower()
+    destinos = ((configuracion.token_url, TOKEN_URLS), (configuracion.revoke_token_url, REVOKE_TOKEN_URLS),
+                (configuracion.midecisor_url, MIDECISOR_URLS), (configuracion.historial_url, HISTORIAL_URLS))
+    if ambiente not in {'uat', 'prod', 'production', 'produccion'} or any(
+            url != oficiales[configuracion.environment] for url, oficiales in destinos):
+        raise DatacreditoConfigError('Ambiente o destino DataCredito fuera de contrato.')
     return configuracion
 
 
@@ -86,13 +94,14 @@ def generar_token(servicio=SERVICIO_DECISOR, session=None):
             json=payload,
             headers=headers,
             timeout=configuracion.timeout_seconds,
+            allow_redirects=False,
         )
     except requests.exceptions.Timeout as exc:
         raise DatacreditoTimeoutError('Timeout generando token DataCredito.') from exc
     except requests.exceptions.RequestException as exc:
         raise DatacreditoProviderError('Error de red generando token DataCredito.') from exc
 
-    if respuesta.status_code >= 400:
+    if not 200 <= respuesta.status_code < 300:
         raise DatacreditoAuthError(
             f'Error OAuth2 DataCredito status={respuesta.status_code}.',
             servicio=servicio, etapa='OAUTH', http_status=respuesta.status_code,
@@ -102,15 +111,21 @@ def generar_token(servicio=SERVICIO_DECISOR, session=None):
     try:
         cuerpo = respuesta.json()
         access_token = cuerpo.get('access_token')
-        expires_in = int(cuerpo.get('expires_in') or 0)
-    except (ValueError, TypeError, AttributeError) as exc:
-        raise DatacreditoAuthError('Respuesta OAuth2 no interpretable.', servicio=servicio) from exc
-    if not access_token:
-        raise DatacreditoAuthError('Respuesta OAuth2 DataCredito sin access_token.')
+        ttl = cuerpo.get('expires_in')
+        expires_in = 0 if ttl is None else int(str(ttl))
+        tipo = cuerpo.get('token_type', 'Bearer')
+        if (not isinstance(access_token, str) or not access_token or not access_token.isascii()
+                or not access_token.isprintable() or any(c.isspace() for c in access_token)
+                or not isinstance(tipo, str) or tipo.lower() != 'bearer'
+                or (ttl is not None and expires_in <= 0)):
+            raise ValueError
+    except (ValueError, TypeError, AttributeError):
+        raise DatacreditoAuthError('Respuesta OAuth2 no interpretable.', servicio=servicio,
+                                   etapa='OAUTH', http_status=respuesta.status_code) from None
 
     token = TokenDatacredito(
         access_token=access_token,
-        token_type=cuerpo.get('token_type') or 'Bearer',
+        token_type='Bearer',
         expires_in=expires_in,
         metadata_segura={
             'environment': configuracion.environment,
@@ -164,13 +179,14 @@ def revocar_token(token=None, servicio=SERVICIO_DECISOR, session=None):
             json=payload,
             headers=headers,
             timeout=configuracion.timeout_seconds,
+            allow_redirects=False,
         )
     except requests.exceptions.Timeout as exc:
         raise DatacreditoTimeoutError('Timeout revocando token DataCredito.') from exc
     except requests.exceptions.RequestException as exc:
         raise DatacreditoProviderError('Error de red revocando token DataCredito.') from exc
 
-    if respuesta.status_code >= 400:
+    if not 200 <= respuesta.status_code < 300:
         raise DatacreditoAuthError(
             f'Error revocando token DataCredito status={respuesta.status_code}.'
         )

@@ -185,8 +185,8 @@ def obtener_evaluacion_datacredito_prestador(
             estado=proveedor.estado_snapshot,
             codigo=proveedor.error_codigo or 'respuesta_funcional_no_exitosa',
             tipo=proveedor.error_tipo or 'RESPUESTA_FUNCIONAL',
-            codigo_http=proveedor.codigo_http if servicio == 'decisor' else None,
-            codigo_funcional=proveedor.codigo_funcional if servicio == 'decisor' else None,
+            codigo_http=proveedor.codigo_http,
+            codigo_funcional=proveedor.codigo_funcional,
         )
 
     # A worker whose lease was recovered must never overwrite the recovery result.

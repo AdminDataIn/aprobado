@@ -321,14 +321,25 @@ def detalle_prestador_view(request, solicitud_id):
             'pagare', 'credito', 'credito_libranza'
         ).filter(origen_credito_prestador=origen_credito).first()
     novedad_operativa = None
+    incidencia_abono = False
+    tiene_mutuo = False
     if formalizacion:
         novedad_operativa = NovedadOperativaPrestador.objects.filter(
             formalizacion=formalizacion
         ).first()
+        ids = [str(pk) for pk in formalizacion.expedientes_mutuo_v2.values_list('pk', flat=True)]
+        tiene_mutuo = bool(ids)
+        if tiene_mutuo and request.user.has_perm('contractors.can_confirm_contractor_disbursement'):
+            from django.contrib.admin.models import LogEntry
+            from contractors.models import ExpedienteMutuoV2
+            from django.contrib.contenttypes.models import ContentType
+            incidencia_abono = LogEntry.objects.filter(content_type=ContentType.objects.get_for_model(ExpedienteMutuoV2),
+                object_id__in=ids, change_message='MUTUO_V2_ABONO_DIFIERE_DE_LIQUIDACION').exists()
     return render(
         request,
         'contractors/admin_detalle_prestador.html',
         {
+            'incidencia_abono': incidencia_abono,
             'solicitud': solicitud,
             'archivo': archivo,
             'documento_enmascarado': _enmascarar_documento(solicitud.numero_documento),
@@ -454,6 +465,7 @@ def detalle_prestador_view(request, solicitud_id):
             ),
             'puede_preparar_transferencia': bool(
                 formalizacion
+                and not tiene_mutuo
                 and origen_credito
                 and origen_credito.credito.estado == Credito.EstadoCredito.FIRMADO
                 and request.user.has_perm(
@@ -462,6 +474,7 @@ def detalle_prestador_view(request, solicitud_id):
             ),
             'puede_confirmar_desembolso': bool(
                 origen_credito
+                and not tiene_mutuo
                 and origen_credito.credito.estado
                 == Credito.EstadoCredito.PENDIENTE_TRANSFERENCIA
                 and request.user.has_perm(

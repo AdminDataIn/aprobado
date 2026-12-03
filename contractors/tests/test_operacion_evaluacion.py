@@ -258,6 +258,119 @@ with override_settings(**dict(CONFIGURACION, PRESTADORES_AUTO_EVALUACION_ENABLED
         self.assertFalse(ConsultaDatacreditoSnapshot.objects.exists())
         self.assert_sin_originacion()
 
+    def preparar_piloto(self):
+        self.confirmar()
+        politica = self.publicar_v3()
+        self.activar_fixture('v3')
+        self.enterContext(override_settings(PRESTADORES_AUTO_EVALUACION_ENABLED=False,
+                                            PRESTADORES_RECUPERACION_ENABLED=False,
+                                            PRESTADORES_V3_PILOTO_SOLICITUD_ID=str(self.solicitud.pk)))
+        operador = get_user_model().objects.create_user(username='operador-piloto', is_staff=True)
+        operador.user_permissions.set(Permission.objects.filter(content_type__app_label='contractors',
+            codename__in=('can_activate_contractor_score_policy', 'can_evaluate_contractor_application')))
+        return politica, operador
+
+    def test_piloto_cli_worker_y_portal_sin_auto_global(self):
+        politica, operador = self.preparar_piloto()
+        call_command('gestionar_politica_ingreso', 'adoptar', actor_id=operador.pk, motivo='Caso sintetico',
+                     politica_id=politica.pk, solicitud_id=self.solicitud.pk, reservar_al_adoptar=True,
+                     aplicar=True, stdout=StringIO())
+        job = Job.objects.get()
+        self.assertEqual(job.contexto['piloto_v3'], self.solicitud.pk)
+        with override_settings(DATACREDITO_ENABLED=False, DATACREDITO_REAL_ENABLED=False,
+                               PRESTADORES_V3_PILOTO_SOLICITUD_ID=''):
+            url = f'/mi-credito/solicitud/{self.solicitud.pk}/estado/'
+            self.assertTrue(self.client.get(url, HTTP_HOST=self.host).json()['continuar_seguimiento'])
+        evento = self.esperar_entrega()
+        with self.proveedores() as fuentes, start_worker(self.app, perform_ping_check=False,
+                                                         queues=['prestadores.v3.piloto']):
+            self.assertTrue(evento.wait(25))
+        for fuente in fuentes:
+            fuente.assert_called_once()
+        job.refresh_from_db()
+        self.assertEqual(job.estado, 'FINALIZADA')
+        self.assertEqual(self.client.get(url, HTTP_HOST=self.host).json()['estado'], 'PENDIENTE_CONFIRMACION_EMPRESA')
+        self.assert_sin_originacion()
+
+    def test_piloto_adopcion_concurrente_y_lease_incierto(self):
+        from contractors.tests.test_orquestacion_evaluacion import OrquestacionConcurrenciaPostgresTest
+        from contractors.services.orquestacion_evaluacion import despachar_pendientes
+        politica, operador = self.preparar_piloto()
+        def adoptar():
+            return adoptar_politica_ingreso(solicitud_id=self.solicitud.pk, politica_id=politica.pk,
+                actor=get_user_model().objects.get(pk=operador.pk), motivo='Carrera sintetica', reservar_al_adoptar=True).pk
+        with patch.object(evaluar_solicitud_prestador_task, 'apply_async') as enviar:
+            self.assertEqual(OrquestacionConcurrenciaPostgresTest.concurrentes(self, adoptar),
+                             [self.solicitud.pk] * 2)
+            job = Job.objects.get()
+            enviar.assert_called_once_with(args=[job.pk], retry=False, queue='prestadores.v3.piloto')
+            self.assertEqual(self.solicitud.timeline_operativo.filter(metadata__tipo='ADOPCION_INGRESO').count(), 1)
+            Job.objects.filter(pk=job.pk).update(estado='EN_EJECUCION', lease_hasta=timezone.now()-timedelta(seconds=1))
+            self.assertEqual(despachar_pendientes(), 0)
+            self.assertEqual(despachar_pendientes(job_piloto_id=job.pk), 0)
+            job.refresh_from_db()
+            self.assertEqual((job.estado, job.codigo_operativo), ('REQUIERE_REVISION', 'ejecucion_incierta'))
+            enviar.assert_called_once()
+
+    def test_piloto_no_adopta_otro_ni_sin_ingreso_y_revalida_perfil(self):
+        from contractors.services.orquestacion_evaluacion import ejecutar_job, publicar_job, reservar_evaluacion_automatica
+        politica, _ = self.preparar_piloto()
+        with override_settings(PRESTADORES_V3_PILOTO_SOLICITUD_ID=str(self.solicitud.pk + 1)), self.assertRaises(ValidationError):
+            self.adoptar(politica)
+        with patch('contractors.services.ingreso_neto.obtener_ingreso_neto_vigente', return_value=None), self.assertRaises(ValidationError):
+            self.adoptar(politica)
+        with patch('contractors.services.politica_score.construir_snapshot_politica_score',
+                   return_value={'version': 'no-publicada'}), self.assertRaises(ValidationError):
+            self.adoptar(politica)
+        solicitudes = type(self.solicitud).objects.filter(pk=self.solicitud.pk)
+        solicitudes.update(version_politica_simulacion='origen-distinto')
+        with self.assertRaises(ValidationError):
+            self.adoptar(politica)
+        solicitudes.update(version_politica_simulacion=self.politica.version_politica)
+        self.solicitud.refresh_from_db()
+        self.assertEqual(self.solicitud.version_politica_simulacion, self.politica.version_politica)
+        self.assertIsNone(reservar_evaluacion_automatica(self.solicitud))
+        self.assertFalse(Job.objects.exists())
+        # This case invokes the consumer directly; do not leave a broker delivery behind.
+        with patch.object(evaluar_solicitud_prestador_task, 'apply_async'):
+            self.adoptar(politica)
+        job = Job.objects.get()
+        Job.objects.filter(pk=job.pk).update(contexto={})
+        self.assertFalse(publicar_job(job.pk))
+        self.assertEqual(ejecutar_job(job.pk), 'FUERA_DE_PILOTO')
+        self.assertEqual(Job.objects.get(pk=job.pk).estado, job.estado)
+        Job.objects.filter(pk=job.pk).update(contexto=job.contexto)
+        operar('provisionar', self.staff, perfil='v1')
+        with self.proveedores() as fuentes:
+            self.assertEqual(ejecutar_job(Job.objects.get().pk), 'SUSPENDIDA_OPERATIVA')
+            for fuente in fuentes:
+                fuente.assert_not_called()
+
+    def test_piloto_broker_caido_conserva_v1_v2_y_republica_mismo_job(self):
+        from contractors.services.orquestacion_evaluacion import despachar_pendientes
+        politica, operador = self.preparar_piloto()
+        with override_settings(PRESTADORES_V3_PILOTO_SOLICITUD_ID=''):
+            v1 = self.nueva_solicitud_autorizada(adoptar=False)
+            v2 = self.nueva_solicitud_autorizada(adoptar=False)
+            previa = publicar_politica_ingreso(origen_id=self.politica.pk, actor=operador,
+                motivo='Fixture V2', vigente_desde=timezone.localdate())
+            adoptar_politica_ingreso(solicitud_id=v2.pk, politica_id=previa.pk, actor=operador, motivo='Fixture V2')
+        otras = type(v1).objects.filter(pk__in=[v1.pk, v2.pk]).order_by('pk')
+        antes = list(otras.values())
+        with patch.object(evaluar_solicitud_prestador_task, 'apply_async', side_effect=ConnectionError):
+            self.adoptar(politica)
+        job = Job.objects.get()
+        self.assertEqual(job.estado, 'PENDIENTE_PUBLICACION')
+        Job.objects.filter(pk=job.pk).update(proxima_publicacion=timezone.now()-timedelta(seconds=1))
+        with patch.object(evaluar_solicitud_prestador_task, 'apply_async') as enviar:
+            self.assertEqual(despachar_pendientes(job_piloto_id=job.pk+1), 0)
+            self.assertEqual(despachar_pendientes(job_piloto_id=job.pk), 1)
+            self.assertEqual(despachar_pendientes(job_piloto_id=job.pk), 0)
+            enviar.assert_called_once_with(args=[job.pk], retry=False, queue='prestadores.v3.piloto')
+        self.assertEqual(list(otras.values()), antes)
+        self.assertEqual(Job.objects.count(), 1)
+        self.assert_sin_originacion()
+
     def test_reserva_no_disponible_revierte_adopcion(self):
         self.confirmar()
         politica = self.publicar_v3()
