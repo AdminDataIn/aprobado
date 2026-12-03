@@ -146,12 +146,23 @@ def preparar_expediente_mutuo_v2(formalizacion, *, actor, datos, fecha_activacio
                     or not datos.numero_contrato.strip()):
                 raise ValidationError('MUTUO_V2_FUENTES_COTEJADAS_INCOMPLETAS')
             detalle = formal.credito_libranza
+            anexo, gate = _anexo_y_oferta(formal, fecha_activacion_prevista=fecha_activacion_prevista)
+            # The financial detail stores the original name, not PDF-4F's storage backend.
+            certificado = gate.solicitud.documentos.select_for_update().filter(
+                tipo_documento='CERTIFICADO_BANCARIO', archivo=detalle.certificado_bancario.name,
+                solicitud__usuario_id=formal.credito.usuario_id,
+            ).first()
+            if certificado is None:
+                raise ValidationError('MUTUO_V2_CERTIFICADO_REQUERIDO')
+            certificado_sha = _hash_archivo(certificado.archivo, 'MUTUO_V2_CERTIFICADO_REQUERIDO')
+            version = certificado.versiones_bancarias.filter(ruta_original=certificado.archivo.name).first()
+            if version is None or not compare_digest(version.hash_original, certificado_sha):
+                raise ValidationError('MUTUO_V2_CERTIFICADO_NO_ACREDITADO')
             soportes = {
                 'contrato_sha256': _hash_archivo(detalle.contrato_prestacion_servicios, 'MUTUO_V2_CONTRATO_REQUERIDO'),
-                'certificado_sha256': _hash_archivo(detalle.certificado_bancario, 'MUTUO_V2_CERTIFICADO_REQUERIDO'),
+                'certificado_sha256': certificado_sha,
             }
             cuenta = _cuenta_huella(datos.banco, datos.cuenta_desembolso)
-            anexo, gate = _anexo_y_oferta(formal, fecha_activacion_prevista=fecha_activacion_prevista)
             neto = anexo.componentes.neto_previsto_prestador()
             origen = _campos_de_oferta(formal, anexo.componentes, gate)
             origen.update(FUENTES_INSTITUCIONALES_BORRADOR, ciudad=datos.municipio, numero_contrato=datos.numero_contrato)

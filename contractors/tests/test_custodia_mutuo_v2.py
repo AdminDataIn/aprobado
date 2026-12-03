@@ -63,7 +63,7 @@ class FixtureCustodiaMutuo(FixturePipelineFinanciero):
         self.empresa.save(update_fields=['ciudad', 'representante_legal'])
         ajuste = override_settings(PRESTADORES_MUTUO_V2_HOMOLOGACION=True,
                                    PRESTADORES_MUTUO_V2_CREDITOS_SINTETICOS=(self.origen.credito_id,),
-                                   PRESTADORES_MUTUO_V2_BASE_SINTETICA='test_mutuo_firma02')
+                                   PRESTADORES_MUTUO_V2_BASE_SINTETICA=os.getenv('MUTUO_TEST_BASE', 'test_mutuo_firma02'))
         ajuste.enable()
         self.addCleanup(ajuste.disable)
         self.formal = preparar_formalizacion_credito_prestador(self.origen, actor=self.staff).formalizacion

@@ -1,0 +1,5 @@
+# Optional sandbox dependencies; do not apply to the production requirements.
+pypdf==6.14.2
+reportlab==4.5.1
+Pillow==12.2.0
+charset-normalizer==3.5.3

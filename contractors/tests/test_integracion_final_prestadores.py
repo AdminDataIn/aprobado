@@ -4,6 +4,7 @@ from unittest import skipUnless
 
 from django.contrib.auth import get_user_model
 from django.core import mail
+from django.core.exceptions import ValidationError
 from django.test import TestCase, override_settings
 
 from contractors.models import AprobacionInternaPrestador
@@ -40,3 +41,10 @@ class IntegracionFinalTest(mutuo.FixtureCustodiaMutuo, FixtureDecisionV3, TestCa
 
     def test_registro_a_credito_activo_con_abono_conciliado(self):
         mutuo.CustodiaMutuoV2Test.test_flujo_integrado_abono_requiere_pdf_firma_evidencia_y_calendario_aceptado(self)
+
+    def test_mutuo_rechaza_original_sin_huella_pdf4f_coincidente(self):
+        cert = self.solicitud.documentos.get(tipo_documento='CERTIFICADO_BANCARIO')
+        cert.versiones_bancarias.filter(ruta_original=cert.archivo.name).update(hash_original='0' * 64)
+        with self.assertRaisesMessage(ValidationError, 'MUTUO_V2_CERTIFICADO_NO_ACREDITADO'):
+            self.preparar()
+        self.assertFalse(self.formal.expedientes_mutuo_v2.exists())
