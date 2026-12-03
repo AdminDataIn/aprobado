@@ -11,7 +11,7 @@ from django.db import models, transaction
 from django.db.models import Q
 
 from gestion_creditos.models import Empresa
-from gestion_creditos.storage import documentos_solicitud_storage
+from gestion_creditos.storage import documentos_solicitud_storage, private_document_storage
 
 
 class SolicitudPrestadorQuerySet(models.QuerySet):
@@ -982,6 +982,7 @@ class FormalizacionCreditoPrestador(models.Model):
     identidad_documento_validada = models.BooleanField(default=False)
     identidad_firmante_coincide = models.BooleanField(default=False)
     identidad_evidencia_hash = models.CharField(max_length=64, blank=True)
+    firma_facial = models.JSONField(default=dict, db_default={}, blank=True, editable=False)
     intentos_firma = models.PositiveSmallIntegerField(default=0)
     enviada_firma_en = models.DateTimeField(null=True, blank=True)
     firmada_en = models.DateTimeField(null=True, blank=True)
@@ -1030,6 +1031,71 @@ class FormalizacionCreditoPrestador(models.Model):
 
     def __str__(self):
         return f'Formalizacion {self.id} - credito {self.credito_id}'
+
+
+class ExpedienteMutuoV2(models.Model):
+    """Immutable review artifact, separate from the legally current Pagare."""
+
+    id = models.UUIDField(default=uuid4, primary_key=True, editable=False)
+    formalizacion = models.ForeignKey(FormalizacionCreditoPrestador, on_delete=models.PROTECT,
+                                    related_name='expedientes_mutuo_v2')
+    version = models.CharField(max_length=80)
+    pdf = models.FileField(upload_to='mutuo_v2_borradores/', storage=private_document_storage)
+    sha256_pdf = models.CharField(max_length=64)
+    huella_manifest = models.CharField(max_length=64)
+    manifest = models.JSONField()
+    creado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    creado_en = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        default_permissions = ()
+        constraints = [
+            models.UniqueConstraint(fields=('formalizacion', 'version'), name='prest_mutuo_v2_version_unica'),
+        ]
+
+
+class EvidenciaDesembolsoMutuoV2(models.Model):
+    """Structured reconciliation of an existing Core event; never activates a credit."""
+
+    expediente = models.OneToOneField(ExpedienteMutuoV2, on_delete=models.PROTECT, related_name='evidencia_desembolso')
+    historial = models.OneToOneField('gestion_creditos.HistorialEstado', on_delete=models.PROTECT)
+    referencia_bancaria = models.CharField(max_length=100)
+    fecha_valor = models.DateField()
+    importe_abonado = models.DecimalField(max_digits=16, decimal_places=2)
+    cuenta_destino_huella = models.CharField(max_length=64)
+    soporte_sha256 = models.CharField(max_length=64)
+    conciliado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    conciliado_en = models.DateTimeField(auto_now_add=True)
+
+    @property
+    def estado_conciliacion(self):
+        return 'CONCILIADO'  # Pending and mismatched receipts do not enter this registry.
+
+    class Meta:
+        default_permissions = ()
+        constraints = [
+            models.CheckConstraint(condition=Q(importe_abonado__gt=0), name='prest_mutuo_abono_positivo'),
+            models.UniqueConstraint(models.functions.Upper(models.functions.Trim('referencia_bancaria')),
+                                    name='prest_mutuo_referencia_unica'),
+            models.UniqueConstraint(fields=('soporte_sha256',), name='prest_mutuo_soporte_unico'),
+        ]
+
+
+class EnsayoFirmaMutuoV2(models.Model):
+    """Receipt and audit data from the isolated transport, never provider evidence."""
+
+    expediente = models.OneToOneField(ExpedienteMutuoV2, on_delete=models.PROTECT, related_name='ensayo_firma')
+    titular = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    operador = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    vinculo_huella = models.CharField(max_length=64)
+    autorizada_en = models.DateTimeField(auto_now_add=True)
+    evidencia = models.JSONField(default=dict)
+    aceptaciones_calendario = models.JSONField(default=list)
+    pdf_firmado = models.FileField(upload_to='mutuo_v2_firmados_sinteticos/', storage=private_document_storage,
+                                  blank=True)
+
+    class Meta:
+        default_permissions = ()
 
 
 class NovedadOperativaPrestador(models.Model):

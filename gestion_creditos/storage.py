@@ -5,6 +5,8 @@ from pathlib import Path
 from django.conf import settings
 from django.core.files.storage import FileSystemStorage
 from django.core.files.storage import Storage, default_storage
+from django.db.models import FileField
+from django.db.models.fields.files import FieldFile
 from django.utils.deconstruct import deconstructible
 
 
@@ -40,6 +42,18 @@ class CertificadoPrestadorStorage(PrivateDocumentStorage):
 
 
 certificado_prestador_storage = CertificadoPrestadorStorage()
+
+
+class ComprobanteEstadoFile(FieldFile):
+    def __init__(self, instance, field, name):
+        super().__init__(instance, field, name)
+        # Only receipts already deposited by the Mutuo service use this namespace.
+        if name and name.startswith('mutuo_v2_abonos/'):
+            self.storage = private_document_storage
+
+
+class ComprobanteEstadoField(FileField):
+    attr_class = ComprobanteEstadoFile
 
 
 @deconstructible

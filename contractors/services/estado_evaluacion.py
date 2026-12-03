@@ -36,6 +36,9 @@ def construir_seguimiento_evaluacion(solicitud, *, estado_publico=None):
                 or (es_v3 and job.estado == job.Estado.EN_EJECUCION)):
         actualizado = max(actualizado, job.updated_at)
         automatico = bool(getattr(settings, 'PRESTADORES_AUTO_EVALUACION_ENABLED', False))
+        if es_v3 and job.contexto.get('piloto_v3') == solicitud.pk:
+            # The web process observes the durable job; it needs no provider credentials.
+            flags = automatico = True
         if job.estado in {job.Estado.PENDIENTE_PUBLICACION, job.Estado.ENCOLADA} and flags and automatico:
             estado, mensaje, continuar = 'ENVIADA', 'Tu solicitud fue enviada para evaluación', True
             etiqueta, detalle = 'Solicitud enviada', 'Te informaremos del siguiente paso.'

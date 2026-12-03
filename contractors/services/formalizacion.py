@@ -13,6 +13,7 @@ from contractors.models import (
     TimelinePrestador,
 )
 from contractors.services.evaluacion_timeline import registrar_evento_timeline_prestador
+from contractors.services import firma_facial
 from contractors.services.aprobacion_pagador import validar_aprobacion_pagador_vigente
 from contractors.services.validacion_contractual import validar_contrato_prestador
 from gestion_creditos.models import (
@@ -81,6 +82,9 @@ def preparar_formalizacion_credito_prestador(origen, *, actor):
                     reutilizada = True
 
         if reutilizada:
+            if (settings.ZAPSIGN_PRESTADORES_FACIAL_SANDBOX
+                    and formalizacion.pagare_id and not firma_facial.modalidad(formalizacion)):
+                raise ValidationError('No se reutiliza un pagare contractual para homologacion.')
             _registrar_evento(
                 formalizacion,
                 TimelinePrestador.TipoEvento.FORMALIZACION_REUTILIZADA,
@@ -96,10 +100,10 @@ def preparar_formalizacion_credito_prestador(origen, *, actor):
         from gestion_creditos.services.pagare_service import generar_pagare_prestador_pdf
 
         with transaction.atomic():
-            pagare = generar_pagare_prestador_pdf(
-                formalizacion,
-                usuario_creador=actor,
-            )
+            if settings.ZAPSIGN_PRESTADORES_FACIAL_SANDBOX:
+                pagare = firma_facial.preparar_instrumento(formalizacion, actor=actor)
+            else:
+                pagare = generar_pagare_prestador_pdf(formalizacion, usuario_creador=actor)
             formalizacion = FormalizacionCreditoPrestador.objects.select_for_update().get(
                 pk=formalizacion.pk
             )
@@ -119,7 +123,7 @@ def preparar_formalizacion_credito_prestador(origen, *, actor):
         )
         return ResultadoFormalizacionPrestador(formalizacion, False)
     except Exception as exc:
-        if formalizacion is not None:
+        if formalizacion is not None and not reutilizada:
             _marcar_error_controlado(formalizacion, 'PREPARACION_DOCUMENTO', exc)
         raise
 
@@ -132,6 +136,14 @@ def registrar_resultado_validacion_identidad_prestador(
     expira_en,
 ):
     """Registra una validacion ya confirmada por un proveedor; no valida OTP."""
+    return _registrar_resultado_validacion_identidad(
+        formalizacion, usuario=usuario, referencia_proveedor=referencia_proveedor, expira_en=expira_en,
+    )
+
+
+def _registrar_resultado_validacion_identidad(
+    formalizacion, *, usuario, referencia_proveedor, expira_en, desde_firma=False,
+):
     if usuario is None or not usuario.is_authenticated:
         raise PermissionDenied('Debes iniciar sesion para validar la identidad.')
     if not referencia_proveedor or expira_en is None:
@@ -147,11 +159,16 @@ def registrar_resultado_validacion_identidad_prestador(
         )
         if formalizacion.credito.usuario_id != usuario.id:
             raise PermissionDenied('La validacion no pertenece al titular del credito.')
-        if formalizacion.estado not in {
+        if firma_facial.modalidad(formalizacion):
+            raise ValidationError('El metodo facial del ensayo no admite un resultado previo manual.')
+        estados_permitidos = {
             FormalizacionCreditoPrestador.Estado.PENDIENTE_VALIDACION_IDENTIDAD,
             FormalizacionCreditoPrestador.Estado.IDENTIDAD_VALIDADA,
             FormalizacionCreditoPrestador.Estado.ERROR_CONTROLADO,
-        }:
+        }
+        if desde_firma:
+            estados_permitidos = {FormalizacionCreditoPrestador.Estado.PENDIENTE_FIRMA}
+        if formalizacion.estado not in estados_permitidos:
             raise ValidationError('La formalizacion no admite validacion de identidad.')
         referencia_hash = _hash_secreto(
             'identidad',
@@ -176,7 +193,8 @@ def registrar_resultado_validacion_identidad_prestador(
         formalizacion.estado_identidad = (
             FormalizacionCreditoPrestador.EstadoIdentidad.VALIDADA
         )
-        formalizacion.estado = FormalizacionCreditoPrestador.Estado.IDENTIDAD_VALIDADA
+        if not desde_firma:
+            formalizacion.estado = FormalizacionCreditoPrestador.Estado.IDENTIDAD_VALIDADA
         formalizacion.error_codigo = ''
         formalizacion.error_etapa = ''
         formalizacion.save(update_fields=[
@@ -197,16 +215,27 @@ def registrar_resultado_validacion_identidad_prestador(
 def enviar_formalizacion_prestador_a_firma(formalizacion, *, actor, cliente=None):
     _exigir_permiso(actor, 'contractors.can_retry_contractor_signature')
     error_identidad = None
+    pdf_facial = None
     with transaction.atomic():
         formalizacion = (
             FormalizacionCreditoPrestador.objects.select_for_update(of=('self',))
             .select_related('credito', 'credito_libranza', 'pagare')
             .get(pk=formalizacion.pk)
         )
+        if formalizacion.expedientes_mutuo_v2.exists():
+            raise ValidationError('BORRADOR_NO_AUTORIZADO_PARA_FIRMA')
         if formalizacion.estado == FormalizacionCreditoPrestador.Estado.FIRMADO:
             return ResultadoFormalizacionPrestador(formalizacion, True)
+        if (formalizacion.pagare_id and formalizacion.pagare.estado in {
+            Pagare.EstadoPagare.REFUSED, Pagare.EstadoPagare.CANCELLED,
+        }):
+            raise ValidationError('Una firma rechazada o cancelada no se puede reabrir.')
+        es_facial = firma_facial.modalidad(formalizacion)
+        if settings.ZAPSIGN_PRESTADORES_FACIAL_SANDBOX and not es_facial:
+            raise ValidationError('No se envia un pagare contractual desde el ensayo facial.')
         if formalizacion.proveedor_document_id_hash:
-            _reconciliar_envio_confirmado(formalizacion, actor=actor)
+            if not es_facial:
+                _reconciliar_envio_confirmado(formalizacion, actor=actor)
             return ResultadoFormalizacionPrestador(formalizacion, True)
         if formalizacion.estado == FormalizacionCreditoPrestador.Estado.ENVIANDO_A_FIRMA:
             raise ValidationError(
@@ -214,7 +243,10 @@ def enviar_formalizacion_prestador_a_firma(formalizacion, *, actor, cliente=None
                 'No se realizara un segundo envio automatico.'
             )
         try:
-            _validar_identidad_vigente(formalizacion)
+            if es_facial:
+                pdf_facial = firma_facial.preparar_envio(formalizacion)
+            else:
+                _validar_identidad_vigente(formalizacion)
         except IdentidadFirmaExpirada as exc:
             formalizacion.estado_identidad = (
                 FormalizacionCreditoPrestador.EstadoIdentidad.EXPIRADA
@@ -229,6 +261,8 @@ def enviar_formalizacion_prestador_a_firma(formalizacion, *, actor, cliente=None
         if error_identidad is None:
             if not formalizacion.pagare_id or not formalizacion.pagare.archivo_pdf:
                 raise ValidationError('La formalizacion no tiene un pagare generado.')
+            from contractors.services.documento_mutuo import validar_envio
+            validar_envio(formalizacion)
             if formalizacion.credito.estado != Credito.EstadoCredito.EN_REVISION:
                 raise ValidationError('El credito no esta en revision para iniciar firma.')
             formalizacion.estado = FormalizacionCreditoPrestador.Estado.ENVIANDO_A_FIRMA
@@ -237,7 +271,7 @@ def enviar_formalizacion_prestador_a_firma(formalizacion, *, actor, cliente=None
             formalizacion.error_etapa = ''
             formalizacion.save(update_fields=[
                 'estado', 'intentos_firma', 'error_codigo', 'error_etapa', 'updated_at'
-            ])
+            ] + (['firma_facial'] if es_facial else []))
 
     if error_identidad is not None:
         raise error_identidad
@@ -254,19 +288,29 @@ def enviar_formalizacion_prestador_a_firma(formalizacion, *, actor, cliente=None
         cliente = cliente or ZapSignClient()
         detalle = formalizacion.credito_libranza
         respuesta = cliente.crear_documento(
-            nombre=f'Pagare {formalizacion.credito.numero_credito}',
-            url_pdf=generar_url_publica_temporal(formalizacion.pagare),
+            nombre='Prestadores - Ensayo facial sin obligacion' if es_facial else f'Pagare {formalizacion.credito.numero_credito}',
+            url_pdf='' if es_facial else generar_url_publica_temporal(formalizacion.pagare),
             email_firmante=detalle.correo_electronico,
             nombre_firmante=detalle.nombre_completo,
             brand_name='Aprobado',
             external_id=formalizacion.clave_idempotencia,
             require_identity_validation=True,
             require_document_validation=True,
+            **({'prestadores_facial_ref': formalizacion.firma_facial['firmante_ref'],
+                'pdf_ensayo_sandbox': pdf_facial} if es_facial else {}),
         )
         documento_id = str(respuesta.get('token') or '').strip()
-        if not documento_id:
+        if not documento_id or (es_facial and not firma_facial.TOKEN.fullmatch(documento_id)):
             raise ValidationError('El proveedor no retorno identificador del documento.')
         documento_hash = hash_documento_proveedor(documento_id)
+        if es_facial:
+            if (respuesta.get('sandbox') is not True or respuesta.get('status') != 'pending'
+                    or respuesta.get('external_id') != formalizacion.clave_idempotencia
+                    or respuesta.get('deleted')):
+                raise ValidationError('El documento remoto no coincide con el ensayo.')
+            firmante = firma_facial.cotejar_firmante(respuesta, correo=detalle.correo_electronico,
+                nombre=detalle.nombre_completo, ref=formalizacion.firma_facial['firmante_ref'])
+            huella_firmante = firma_facial.sello('token-firmante', firmante['token'])
 
         try:
             with transaction.atomic():
@@ -274,9 +318,22 @@ def enviar_formalizacion_prestador_a_firma(formalizacion, *, actor, cliente=None
                     FormalizacionCreditoPrestador.objects.select_for_update()
                     .get(pk=formalizacion.pk)
                 )
+                if es_facial:
+                    _, vinculo, _ = firma_facial.contexto(formalizacion)
+                    if (formalizacion.firma_facial.get('estado') != 'RESERVADA'
+                            or formalizacion.firma_facial.get('vinculo') != vinculo
+                            or formalizacion.proveedor_document_id_hash):
+                        raise ValidationError('La reserva facial requiere conciliacion.')
+                    formalizacion.firma_facial = {**formalizacion.firma_facial,
+                        'estado': 'PENDIENTE_FIRMA', 'firmante_hmac': huella_firmante}
+                    formalizacion.enviada_firma_en = firma_facial.fecha_proveedor(
+                        formalizacion.firma_facial['reservada_en'])
+                    formalizacion.save(update_fields=['firma_facial', 'enviada_firma_en'])
                 formalizacion.proveedor_document_id_hash = documento_hash
                 _reconciliar_envio_confirmado(formalizacion, actor=actor)
         except Exception:
+            if es_facial:
+                raise  # A partial facial reference is not a confirmed reservation.
             # El proveedor ya devolvio un identificador. Se conserva solo su hash para
             # que un reintento concilie el envio sin crear otro documento remoto.
             FormalizacionCreditoPrestador.objects.filter(pk=formalizacion.pk).update(
@@ -298,7 +355,7 @@ def enviar_formalizacion_prestador_a_firma(formalizacion, *, actor, cliente=None
             pk=formalizacion.pk,
             proveedor_document_id_hash__isnull=False,
         ).exists()
-        if not identificador_confirmado:
+        if not identificador_confirmado and not es_facial:
             _marcar_error_controlado(formalizacion, 'ENVIO_ZAPSIGN', exc)
         raise
 
@@ -312,7 +369,7 @@ def es_documento_formalizacion_prestador(documento_id):
 
 
 def procesar_callback_formalizacion_prestador(
-    *, documento_id, accion, estado_proveedor='', actor=None
+    *, documento_id, accion, estado_proveedor='', actor=None, evidencia_facial=None
 ):
     documento_hash = hash_documento_proveedor(documento_id)
     with transaction.atomic():
@@ -337,7 +394,35 @@ def procesar_callback_formalizacion_prestador(
                 return {'estado': 'already_processed', 'formalizacion': formalizacion}
             if formalizacion.estado != FormalizacionCreditoPrestador.Estado.PENDIENTE_FIRMA:
                 raise ValidationError('La formalizacion no esta pendiente de firma.')
-            _validar_evidencia_identidad_completa(formalizacion)
+            es_facial = firma_facial.modalidad(formalizacion)
+            if es_facial:
+                datos = formalizacion.firma_facial
+                titular, vinculo, _ = firma_facial.contexto(formalizacion)
+                if (datos.get('estado') == 'FALLIDA' or estado_proveedor != 'signed'
+                        or not isinstance(evidencia_facial, firma_facial.EvidenciaFacial)
+                        or evidencia_facial.documento != documento_hash
+                        or evidencia_facial.vinculo != vinculo or datos.get('vinculo') != vinculo
+                        or evidencia_facial.firmante_ref != datos.get('firmante_ref')
+                        or evidencia_facial.perfil != datos.get('perfil')
+                        or evidencia_facial.perfil != settings.ZAPSIGN_PRESTADORES_FACIAL_PERFIL
+                        or not firma_facial.HASH.fullmatch(evidencia_facial.huella)):
+                    raise ValidationError('Falta evidencia facial remota vinculada al firmante.')
+                formalizacion.estado_identidad = formalizacion.EstadoIdentidad.VALIDADA
+                formalizacion.identidad_usuario_id = titular.usuario_id
+                formalizacion.identidad_validada_en = evidencia_facial.verificada_en
+                formalizacion.identidad_evidencia_hash = evidencia_facial.huella
+                formalizacion.identidad_selfie_validada = True
+                formalizacion.identidad_firmante_coincide = True
+                # The facial method does not attest document authenticity.
+                formalizacion.firma_facial = {**datos, 'estado': 'VERIFICADA',
+                    'fuente': 'zapsign_signer_log', 'verificada_en': evidencia_facial.verificada_en.isoformat(),
+                    'evidencia_hmac': evidencia_facial.huella}
+                formalizacion.save(update_fields=[
+                    'estado_identidad', 'identidad_usuario', 'identidad_validada_en', 'identidad_evidencia_hash',
+                    'identidad_selfie_validada', 'identidad_firmante_coincide', 'firma_facial',
+                ])
+            else:
+                _validar_evidencia_identidad_completa(formalizacion)
             ahora = timezone.now()
             formalizacion.estado = FormalizacionCreditoPrestador.Estado.FIRMADO
             formalizacion.firmada_en = ahora

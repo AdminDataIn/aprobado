@@ -46,7 +46,7 @@ class ConfiguracionDatacredito:
     default_service: str
     timeout_seconds: int
     reuse_days: int
-    document_hash_secret: str
+    document_hash_secret: str = field(repr=False)
     token_url: str
     revoke_token_url: str
     midecisor_url: str

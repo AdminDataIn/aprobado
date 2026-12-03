@@ -10,6 +10,11 @@ ALIASES = {'1': 'CC', '4': 'CE', 'CEDULA': 'CC', 'CEDULA_CIUDADANIA': 'CC',
            **{codigo: tipo for tipo, codigo in TIPOS_IDENTIFICACION.items()}}
 
 
+def validar_campos_titular(numero, apellido):
+    if not all(isinstance(v, str) and v.strip() for v in (numero, apellido)):
+        raise DatacreditoConfigError('Numero de identificacion y apellido requeridos.')
+
+
 def homologar_tipo_identificacion(tipo):
     valor = str(tipo or '').strip().upper()
     valor = ALIASES.get(valor, valor)

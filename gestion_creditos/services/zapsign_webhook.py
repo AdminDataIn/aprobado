@@ -1,5 +1,6 @@
 """Authenticate callbacks and project remote evidence without retaining provider PII."""
 from dataclasses import dataclass
+import hashlib
 import hmac
 import json
 import logging
@@ -12,6 +13,7 @@ from django.http import JsonResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from contractors.services import firma_facial
 from gestion_creditos.models import Credito, OrigenCreditoPrestador, Pagare, ZapSignWebhookLog
 
 
@@ -58,6 +60,7 @@ class ReferenciaFirma:
     enviada_en: object
     formalizacion_id: int | None = None
     external_id: str | None = None
+    facial: tuple | None = None
 
 
 @dataclass(frozen=True)
@@ -65,17 +68,30 @@ class FirmaRemota:
     accion: str
     estado: str
     firmantes: int
+    evidencia_facial: firma_facial.EvidenciaFacial | None = None
 
 
 def referencia_firma(credito, pagare, formalizacion=None):
+    facial = None
     if formalizacion:
         correo = formalizacion.credito_libranza.correo_electronico
+        if firma_facial.modalidad(formalizacion):
+            _, vinculo, _ = firma_facial.contexto(formalizacion)
+            datos = formalizacion.firma_facial
+            if (datos.get('version') != firma_facial.VERSION or datos.get('metodo') != firma_facial.METODO
+                    or datos.get('vinculo') != vinculo or not pagare.fecha_envio
+                    or not all(isinstance(datos.get(k), str) and firma_facial.HASH.fullmatch(datos[k])
+                               for k in ('firmante_ref', 'firmante_hmac'))):
+                raise EvidenciaZapSignInvalida('CONTEXTO_FACIAL_INVALIDO')
+            facial = (vinculo, datos['firmante_ref'], datos['firmante_hmac'], datos['perfil'],
+                      formalizacion.credito_libranza.nombre_completo)
     else:
         correo = credito.cliente_email
     return ReferenciaFirma(
         credito.pk, pagare.pk, str(correo or '').strip().lower(), pagare.fecha_envio,
         formalizacion.pk if formalizacion else None,
         formalizacion.clave_idempotencia if formalizacion else None,
+        facial,
     )
 
 
@@ -93,9 +109,11 @@ def estado_terminal(credito, pagare, formalizacion=None):
     return None
 
 
-def verificar_documento_remoto(token, referencia):
-    from gestion_creditos.services.zapsign_client import ZapSignClient
+def verificar_documento_remoto(token, referencia, evento=None, no_autenticado=None):
+    from gestion_creditos.services.zapsign_client import ZapSignAPIError, ZapSignClient
     cliente = ZapSignClient()
+    if referencia.facial and cliente.environment != 'sandbox':
+        raise EvidenciaZapSignInvalida('AMBIENTE_NO_COINCIDE')
     data = cliente.consultar_documento(token)
     if (not isinstance(data, dict) or data.get('token') != token
             or not referencia.correo
@@ -107,6 +125,38 @@ def verificar_documento_remoto(token, referencia):
     estado = data.get('status')
     if estado not in {'signed', 'pending', 'refused', 'recusado'}:
         raise EvidenciaZapSignInvalida('ESTADO_NO_RECONOCIDO')
+    if referencia.facial:
+        vinculo, firmante_ref, firmante_hmac, perfil, nombre = referencia.facial
+        if data.get('sandbox') is not True or data.get('deleted'):
+            raise EvidenciaZapSignInvalida('DOCUMENTO_FACIAL_NO_VIGENTE')
+        firmante = firma_facial.cotejar_firmante(data, correo=referencia.correo, nombre=nombre,
+                                                ref=firmante_ref, token_hmac=firmante_hmac)
+        if estado in {'refused', 'recusado'}:
+            return FirmaRemota('refused', estado, 1)
+        if evento == 'signer_authentication_failed':
+            fallo = no_autenticado if isinstance(no_autenticado, dict) else {}
+            usados, limite = fallo.get('attempts_used'), fallo.get('max_attempts')
+            if (estado != 'pending' or firmante.get('status') == 'signed'
+                    or fallo.get('token') != firmante['token']
+                    or fallo.get('selfie_validation_type') != firma_facial.METODO
+                    or type(usados) is not int or type(limite) is not int or not usados >= limite > 0):
+                raise EvidenciaZapSignInvalida('FALLO_FACIAL_NO_CORRELACIONADO')
+            return FirmaRemota('facial_failed', estado, 1)
+        if estado == 'pending':
+            return FirmaRemota('facial_progress' if firmante.get('status') == 'link-opened' else 'ignored',
+                               estado, 1)
+        firmado_en = firma_facial.fecha_proveedor(firmante.get('signed_at'))
+        if (evento != 'doc_signed' or firmante.get('status') != 'signed'
+                or not firmado_en or firmado_en < referencia.enviada_en):
+            raise EvidenciaZapSignInvalida('FIRMA_FACIAL_CONTRADICTORIA')
+        try:
+            filas = cliente.consultar_historial_facial(token)
+        except ZapSignAPIError:
+            filas = None
+        evidencia = firma_facial.verificar_historial(filas, perfil=perfil, firmado_en=firmado_en,
+            enviada_en=referencia.enviada_en, correo=referencia.correo, vinculo=vinculo,
+            documento=hashlib.sha256(token.encode()).hexdigest(), firmante_ref=firmante_ref)
+        return FirmaRemota('signed' if evidencia else 'facial_evidence_pending', estado, 1, evidencia)
     firmantes = data.get('signers')
     if not isinstance(firmantes, list) or not firmantes:
         raise EvidenciaZapSignInvalida('FIRMANTES_AUSENTES')
@@ -193,7 +243,10 @@ def procesar_webhook(request, *, receptor):
     if not isinstance(token, str) or not TOKEN.fullmatch(token):
         return JsonResponse({'error': 'Invalid document reference'}, status=400)
     event = payload.get('event') or payload.get('event_type')
-    event = event if event in ('doc_signed', 'doc_refused') else 'ignored'
+    eventos = ('doc_signed', 'doc_refused')
+    if receptor == 'prestadores':
+        eventos += ('doc_viewed', 'signer_authentication_failed')
+    event = event if event in eventos else 'ignored'
     digest = hash_documento_proveedor(token)
     autenticado = getattr(settings, RECEPTORES[receptor] + '_SECRET', None) is not None
     resumen = {'event': event, 'status': 'unverified', 'receptor': receptor}
@@ -225,13 +278,21 @@ def procesar_webhook(request, *, receptor):
         return terminar('product_mismatch_ignored')
     if not coherente:
         return terminar('local_document_context_invalid', codigo=409, procesado=False)
+    if formalizacion and firma_facial.modalidad(formalizacion):
+        webhook_log.payload['huella_hmac_v1'] = hmac.digest(
+            settings.SECRET_KEY.encode(), b'zapsign:prestadores:v1\0' + request.body, 'sha256').hex()
     credito = pagare.credito
     terminal = estado_terminal(credito, pagare, formalizacion)
     if terminal:
         return terminar(terminal)
-    referencia = referencia_firma(credito, pagare, formalizacion)
     try:
-        remoto = verificar_documento_remoto(token, referencia)
+        referencia = referencia_firma(credito, pagare, formalizacion)
+        if event not in ('doc_signed', 'doc_refused') and not referencia.facial:
+            return terminar('event_ignored')
+        if referencia.facial:
+            remoto = verificar_documento_remoto(token, referencia, event, payload.get('unauthenticated_signer'))
+        else:
+            remoto = verificar_documento_remoto(token, referencia)
     except Exception:
         return terminar('remote_verification_failed', codigo=503, procesado=False)
     webhook_log.payload['status'] = remoto.estado
@@ -253,8 +314,26 @@ def procesar_webhook(request, *, receptor):
             if terminal:
                 return terminar(terminal)
             if formalizacion:
+                if referencia.facial:
+                    estado_facial = formalizacion.firma_facial['estado']
+                    # A remote refusal takes priority over any facial result.
+                    if estado_facial == 'FALLIDA' and remoto.accion != 'refused':
+                        return terminar('facial_failure_preserved')
+                    if remoto.accion in {'facial_failed', 'facial_progress', 'facial_evidence_pending'}:
+                        nuevo = {'facial_failed': 'FALLIDA', 'facial_progress': 'EN_CURSO',
+                                 'facial_evidence_pending': 'EVIDENCIA_PENDIENTE'}[remoto.accion]
+                        if (nuevo != estado_facial
+                                and (nuevo != 'EN_CURSO' or estado_facial == 'PENDIENTE_FIRMA')):
+                            formalizacion.firma_facial = {**formalizacion.firma_facial, 'estado': nuevo}
+                            if nuevo == 'FALLIDA':
+                                formalizacion.estado_identidad = formalizacion.EstadoIdentidad.FALLIDA
+                            formalizacion.save(update_fields=['firma_facial', 'estado_identidad', 'updated_at'])
+                        if nuevo == 'EVIDENCIA_PENDIENTE':
+                            return terminar(remoto.accion, codigo=503, procesado=False)
+                        return terminar(remoto.accion)
                 resultado = procesar_callback_formalizacion_prestador(
                     documento_id=token, accion=remoto.accion, estado_proveedor=remoto.estado,
+                    **({'evidencia_facial': remoto.evidencia_facial} if referencia.facial else {}),
                 )
                 estado = resultado['estado']
             elif remoto.accion == 'signed':

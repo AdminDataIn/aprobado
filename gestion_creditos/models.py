@@ -10,7 +10,7 @@ import hashlib
 import uuid
 
 from gestion_creditos.services.name_normalization import build_full_name_upper, normalize_name_upper
-from gestion_creditos.storage import private_document_storage, documentos_solicitud_storage
+from gestion_creditos.storage import ComprobanteEstadoField, private_document_storage, documentos_solicitud_storage
 
 
 DOCUMENTO_EMPRESA_EXTENSIONS = ('pdf', 'jpg', 'jpeg', 'png', 'webp')
@@ -2230,7 +2230,7 @@ class HistorialEstado(models.Model):
         null=True, 
         help_text="Razón o motivo del cambio de estado"
     )
-    comprobante_pago = models.FileField(
+    comprobante_pago = ComprobanteEstadoField(
         upload_to='comprobantes_pago/', 
         blank=True, 
         null=True

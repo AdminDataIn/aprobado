@@ -28,6 +28,7 @@ from contractors.models import (
     ContractorApplication,
     ArchivoSolicitudPrestador,
     ContractorApplicationDocument,
+    FormalizacionCreditoPrestador,
     DOCUMENTOS_OBLIGATORIOS_PRESTADOR,
     RequerimientoSubsanacionPrestador,
 )
@@ -80,6 +81,28 @@ logger = logging.getLogger(__name__)
 
 CLAVE_SESION_ANALISIS_CONTRATO = 'contractors_analisis_contrato_v1'
 ESTADOS_ANALISIS_PERMITIDOS = {'COMPLETADO', 'CON_ADVERTENCIAS', 'NO_DISPONIBLE'}
+
+
+@login_required
+@require_POST
+def autorizar_firma_facial_view(request, solicitud_id, formalizacion_id):
+    from contractors.services.firma_facial import autorizar, entorno
+
+    if not entorno():
+        raise Http404
+    solicitud = _obtener_solicitud_del_usuario(solicitud_id, request.user)
+    formalizacion = get_object_or_404(FormalizacionCreditoPrestador,
+                                     pk=formalizacion_id, credito__usuario=request.user)
+    if request.POST.get('aceptar') != '1':
+        messages.error(request, 'La autorización del ensayo no fue confirmada.')
+    else:
+        try:
+            autorizar(formalizacion, titular=request.user, solicitud_id=solicitud.pk)
+        except ValidationError as exc:
+            messages.error(request, exc.messages[0])
+        else:
+            messages.success(request, 'Autorización registrada. Todavía no se ha enviado el documento.')
+    return redirect('contractors:mi_credito')
 
 
 def inicio_prestadores_view(request):

@@ -26,7 +26,8 @@ from integrations.models import ConsultaDatacreditoSnapshot
 
 
 def consultar_proveedor_datacredito_prestador(solicitud, *, servicio):
-    apellido = str(solicitud.apellidos or '').strip().split()[0].upper()
+    apellidos = (solicitud.apellidos or '').split()
+    apellido = apellidos[0].upper() if apellidos else ''
     if servicio == ConsultaDatacreditoSnapshot.Servicio.DECISOR:
         respuesta = consultar_midecisor_persona_natural(
             EntradaMiDecisor(
@@ -67,7 +68,7 @@ def consultar_proveedor_datacredito_prestador(solicitud, *, servicio):
         ESTADO_IDENTIFICACION_NO_ENCONTRADA,
     }:
         estado = ConsultaDatacreditoSnapshot.Estado.SIN_INFORMACION
-    elif servicio == ConsultaDatacreditoSnapshot.Servicio.DECISOR and normalizado.estado == ESTADO_ERROR_TEMPORAL:
+    elif normalizado.estado == ESTADO_ERROR_TEMPORAL:
         estado = ConsultaDatacreditoSnapshot.Estado.ERROR_TRANSITORIO
     else:
         estado = ConsultaDatacreditoSnapshot.Estado.ERROR_PERMANENTE

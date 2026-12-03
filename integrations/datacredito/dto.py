@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from decimal import Decimal
 
-from integrations.datacredito.identificacion import homologar_tipo_identificacion
+from integrations.datacredito.identificacion import homologar_tipo_identificacion, validar_campos_titular
 
 
 FUENTE_MIDECISOR = 'midecisor'
@@ -182,10 +182,11 @@ class TokenDatacredito:
 @dataclass(frozen=True)
 class EntradaMiDecisor:
     tipo_identificacion: str
-    numero_identificacion: str
-    apellido_razon_social: str
+    numero_identificacion: str = field(repr=False)
+    apellido_razon_social: str = field(repr=False)
 
     def como_payload(self):
+        validar_campos_titular(self.numero_identificacion, self.apellido_razon_social)
         return {
             'tipoIdentificacion': homologar_tipo_identificacion_midecisor(self.tipo_identificacion),
             'numeroIdentificacion': self.numero_identificacion,
@@ -196,8 +197,8 @@ class EntradaMiDecisor:
 @dataclass(frozen=True)
 class EntradaHistorialCredito:
     tipo_identificacion: str
-    numero_identificacion: str
-    apellido: str
+    numero_identificacion: str = field(repr=False)
+    apellido: str = field(repr=False)
     request_uuid: str | None = None
     fecha_hora: str | None = None
     canal_origen_nombre: str | None = None

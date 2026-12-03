@@ -96,6 +96,18 @@ class DecisionDefinitivaTest(FixtureDecisionV3, TestCase):
         from contractors.services.presentacion_solicitud import construir_estado_publico_solicitud
         self.solicitud.refresh_from_db()
         self.assertEqual(construir_estado_publico_solicitud(self.solicitud)['codigo'], 'PENDIENTE_CONFIRMACION_EMPRESA')
+        pagador = get_user_model().objects.create_user('pagador-cierre-hdc-mid')
+        PerfilPagador.objects.create(usuario=pagador, empresa=self.empresa)
+        pagador.user_permissions.add(Permission.objects.get(
+            content_type__app_label='contractors', codename='can_decide_contractor_payer_approval'))
+        aprobacion = AprobacionPagadorPrestador.objects.get(aprobacion_interna=gate)
+        decidir_aprobacion_pagador_prestador(aprobacion, actor=pagador, decision='APROBADO',
+            confirmaciones={campo: True for campo in CONFIRMACIONES_REQUERIDAS})
+        expediente = construir_expediente_originacion_prestador(gate)
+        self.assertEqual(expediente.solicitud_id, self.solicitud.pk)
+        self.assertGreater(expediente.monto_autorizado, 0)
+        self.assertGreater(expediente.plazo_autorizado, 0)
+        self.assert_sin_originacion()
 
     def test_catalogo_real_vacio_no_rechaza_banda_baja(self):
         self.assertEqual(self.reglas['exclusiones'], [])

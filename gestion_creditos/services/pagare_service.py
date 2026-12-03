@@ -35,6 +35,10 @@ PAGARE_TEMPLATES = {
 }
 
 
+def identidad_acreedor_documental():
+    return {'nombre': 'APROBADO SOLUCIONES DIGITALES SAS', 'nit': '901949137-2'}
+
+
 def _fecha_en_espanol(fecha):
     """Formatea una fecha en español: 'dd de mes de yyyy'"""
     dia = fecha.day
@@ -188,6 +192,13 @@ def generar_pagare_prestador_pdf(formalizacion, usuario_creador=None):
     if Decimal(str(credito.tasa_interes or 0)) != Decimal(str(gate.tasa_mensual_snapshot)):
         raise ValueError('La tasa originada no coincide con la tasa autorizada.')
 
+    from contractors.services.documento_mutuo import VERSION, generar_mutuo
+    version_documental = getattr(settings, 'PRESTADORES_DOCUMENT_VERSION', 'prestadores-1.0')
+    if version_documental == VERSION:
+        return generar_mutuo(formalizacion, usuario_creador=usuario_creador)
+    if version_documental != 'prestadores-1.0':
+        raise ValueError('Version documental Prestadores no registrada.')
+
     pagare = formalizacion.pagare or getattr(credito, 'pagare', None)
     if pagare is None:
         pagare = _crear_pagare_base(credito, usuario_creador)
@@ -308,8 +319,9 @@ def _preparar_contexto_pagare(credito, detalle, numero_pagare, version_plantilla
         direccion_deudor = detalle.direccion or "NO REGISTRADA"
         email_deudor = usuario.email
 
-    nombre_acreedor = "APROBADO SOLUCIONES DIGITALES SAS"
-    nit_acreedor = "901949137-2"
+    identidad_acreedor = identidad_acreedor_documental()
+    nombre_acreedor = identidad_acreedor['nombre']
+    nit_acreedor = identidad_acreedor['nit']
 
     monto_base = credito.monto_aprobado or credito.monto_solicitado or Decimal('0.00')
     comision = credito.comision if credito.comision is not None else (monto_base * Decimal('0.10'))

@@ -34,10 +34,27 @@ class EvaluacionNoDisponible(ValidationError):
     """Controlled operational reason, never a provider message."""
 
 
+def _objetivo_piloto():
+    return str(getattr(settings, 'PRESTADORES_V3_PILOTO_SOLICITUD_ID', '') or '')
+
+
+def _piloto_permitido(solicitud_id):
+    return (_objetivo_piloto() == str(solicitud_id)
+            and not settings.PRESTADORES_AUTO_EVALUACION_ENABLED
+            and not settings.PRESTADORES_RECUPERACION_ENABLED)
+
+
 def validar_readiness(solicitud, actor):
     from contractors.services.archivo_solicitud import exigir_solicitud_activa
     exigir_solicitud_activa(solicitud.pk)
-    if not getattr(settings, 'PRESTADORES_AUTO_EVALUACION_ENABLED', False):
+    if _objetivo_piloto():
+        from contractors.services.actor_evaluacion import perfil
+        from contractors.services.ingreso_neto import obtener_ingreso_neto_vigente
+        if (not _piloto_permitido(solicitud.pk) or solicitud.version_politica_simulacion != VERSION_DECISION
+                or perfil(actor) != 'v3' or solicitud.estado_analisis_contractual != 'COMPLETADO'
+                or obtener_ingreso_neto_vigente(solicitud) is None):
+            raise EvaluacionNoDisponible('piloto_no_elegible')
+    elif not getattr(settings, 'PRESTADORES_AUTO_EVALUACION_ENABLED', False):
         raise EvaluacionNoDisponible('automatizacion_desactivada')
     if (actor is None or not actor.is_active
             or str(actor.pk) != str(getattr(settings, 'PRESTADORES_EVALUACION_ACTOR_ID', '') or '')):
@@ -52,6 +69,17 @@ def validar_readiness(solicitud, actor):
         raise EvaluacionNoDisponible('solicitud_incompleta')
     from contractors.services.politica_ingreso_publicacion import obtener_politica_para_solicitud
     politica = obtener_politica_para_solicitud(solicitud)
+    if _objetivo_piloto():
+        from contractors.models import CambioPoliticaScorePrestadorAudit
+        from contractors.politica_decision import huella_reglas, reglas_publicadas
+        from contractors.services.politica_score import construir_snapshot_politica_score
+        reglas = reglas_publicadas(politica)
+        if (actor.pk == solicitud.usuario_id or politica.activa or not reglas
+                or not CambioPoliticaScorePrestadorAudit.objects.filter(
+                    politica_nueva=politica, snapshot_nuevo__ingreso_publicado=True,
+                    snapshot_nuevo__decision_sha256=huella_reglas(reglas),
+                    snapshot_nuevo__politica=construir_snapshot_politica_score(politica)).exists()):
+            raise EvaluacionNoDisponible('mandato_piloto_incompatible')
     financiera = obtener_configuracion_simulador_prestador()
     if (not politica or not financiera or politica.configuracion_financiera_id != financiera.pk
             or solicitud.version_configuracion_financiera_simulacion != financiera.version
@@ -73,6 +101,7 @@ def construir_contexto_job(solicitud, actor):
     politica, financiera, servicios = validar_readiness(solicitud, actor)
     version_datos, _ = construir_version_datos(solicitud)
     return {
+        **({'piloto_v3': solicitud.pk} if _objetivo_piloto() else {}),
         'version_datos': version_datos, 'version_politica': politica.version_politica,
         'version_score': politica.version_score, 'version_financiera': financiera.version,
         'contexto_consulta': _contexto_consulta(solicitud, servicios),
@@ -85,9 +114,11 @@ def _actor_tecnico():
 
 
 @transaction.atomic
-def reservar_evaluacion_automatica(solicitud):
-    # This entry is called only for a newly persisted confirmation, never on GET/replay.
-    if not getattr(settings, 'PRESTADORES_AUTO_EVALUACION_ENABLED', False):
+def reservar_evaluacion_automatica(solicitud, *, desde_adopcion=False):
+    if _objetivo_piloto():
+        if not desde_adopcion or not _piloto_permitido(solicitud.pk):
+            return None
+    elif not getattr(settings, 'PRESTADORES_AUTO_EVALUACION_ENABLED', False):
         return None
     solicitud = ContractorApplication.objects.select_for_update().get(pk=solicitud.pk)
     if solicitud.estado != solicitud.Estado.EVALUACION_PENDIENTE:
@@ -120,13 +151,17 @@ def reservar_evaluacion_automatica(solicitud):
 def publicar_job(job_id):
     from contractors.tasks import evaluar_solicitud_prestador_task
 
-    if not getattr(settings, 'PRESTADORES_AUTO_EVALUACION_ENABLED', False):
+    if not _objetivo_piloto() and not getattr(settings, 'PRESTADORES_AUTO_EVALUACION_ENABLED', False):
         return False
     solicitud_id = EvaluacionPrestadorJob.objects.values_list('solicitud_id', flat=True).get(pk=job_id)
+    if _objetivo_piloto() and not _piloto_permitido(solicitud_id):
+        return False
     with transaction.atomic():
         solicitud = ContractorApplication.objects.select_for_update().get(pk=solicitud_id)
         job = EvaluacionPrestadorJob.objects.select_for_update().get(pk=job_id)
         ahora = timezone.now()
+        if _objetivo_piloto() and job.contexto.get('piloto_v3') != solicitud.pk:
+            return False
         if job.estado not in PENDIENTES or job.proxima_publicacion > ahora:
             return False
         try:
@@ -142,7 +177,8 @@ def publicar_job(job_id):
         job.proxima_publicacion = ahora + timedelta(seconds=demora)
         job.save(update_fields=['intentos_publicacion', 'proxima_publicacion', 'updated_at'])
     try:
-        evaluar_solicitud_prestador_task.apply_async(args=[job.pk], retry=False)
+        opciones = {'queue': 'prestadores.v3.piloto'} if job.contexto.get('piloto_v3') else {}
+        evaluar_solicitud_prestador_task.apply_async(args=[job.pk], retry=False, **opciones)
     except Exception:
         EvaluacionPrestadorJob.objects.filter(pk=job.pk, estado__in=PENDIENTES).update(
             codigo_operativo='publicacion_pendiente', updated_at=timezone.now(),
@@ -167,15 +203,21 @@ def _publicar_sin_interrumpir(job_id):
         return False
 
 
-def despachar_pendientes():
-    if not getattr(settings, 'PRESTADORES_AUTO_EVALUACION_ENABLED', False):
+def despachar_pendientes(*, job_piloto_id=None):
+    jobs = EvaluacionPrestadorJob.objects
+    if job_piloto_id is not None:
+        objetivo = _objetivo_piloto()
+        if not objetivo.isascii() or not objetivo.isdecimal() or not _piloto_permitido(int(objetivo)):
+            return 0
+        jobs = jobs.filter(pk=job_piloto_id, solicitud_id=int(objetivo), contexto__piloto_v3=int(objetivo))
+    elif _objetivo_piloto() or not getattr(settings, 'PRESTADORES_AUTO_EVALUACION_ENABLED', False):
         return 0
     # Expired execution is uncertain: never dispatch it again automatically.
-    EvaluacionPrestadorJob.objects.filter(
+    jobs.filter(
         estado=EvaluacionPrestadorJob.Estado.EN_EJECUCION, lease_hasta__lte=timezone.now(),
     ).update(estado=EvaluacionPrestadorJob.Estado.REQUIERE_REVISION,
              codigo_operativo='ejecucion_incierta', finalizada_en=timezone.now(), updated_at=timezone.now())
-    ids = list(EvaluacionPrestadorJob.objects.filter(
+    ids = list(jobs.filter(
         estado__in=PENDIENTES, proxima_publicacion__lte=timezone.now(),
     ).order_by('proxima_publicacion', 'pk').values_list('pk', flat=True)[:max(1, min(100, settings.PRESTADORES_EVALUACION_DISPATCH_BATCH))])
     return sum(_publicar_sin_interrumpir(pk) for pk in ids)
@@ -184,9 +226,13 @@ def despachar_pendientes():
 def ejecutar_job(job_id):
     # Application -> job is the consistent lock order; no HTTP inside this block.
     solicitud_id = EvaluacionPrestadorJob.objects.values_list('solicitud_id', flat=True).get(pk=job_id)
+    if _objetivo_piloto() and not _piloto_permitido(solicitud_id):
+        return 'FUERA_DE_PILOTO'
     with transaction.atomic():
         solicitud = ContractorApplication.objects.select_for_update().get(pk=solicitud_id)
         job = EvaluacionPrestadorJob.objects.select_for_update().get(pk=job_id)
+        if _objetivo_piloto() and job.contexto.get('piloto_v3') != solicitud.pk:
+            return 'FUERA_DE_PILOTO'
         if job.estado not in PENDIENTES:
             return job.estado
         actor = get_user_model().objects.filter(pk=job.actor_id).first()
