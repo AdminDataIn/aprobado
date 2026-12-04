@@ -71,3 +71,13 @@ class SaldarLibranzaTests(PagoBREBBaseMixin, TestCase):
         self.client.force_login(self.operador)
         respuesta = self.client.get(reverse('gestion:credito_detalle', args=[self.credito.pk]))
         self.assertNotContains(respuesta, self.url)
+
+    def test_otras_lineas_rechazan_vista_y_comando_sin_modificar_asientos(self):
+        for linea in (Credito.LineaCredito.EMPRENDIMIENTO, Credito.LineaCredito.ADELANTO_NOMINA):
+            with self.subTest(linea=linea):
+                Credito.objects.filter(pk=self.credito.pk).update(linea=linea)
+                antes = self.instantanea()
+                self.comprobar_denegacion(self.operador)
+                with self.assertRaises(CommandError):
+                    call_command('saldar_credito_formalmente', credito=self.credito.numero_credito, apply=True, stdout=StringIO())
+                self.assertEqual(self.instantanea(), antes)

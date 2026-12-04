@@ -266,6 +266,9 @@
         </p>
     </section>
 
+    {% if not account and not is_demo_mode %}
+    <p class="invest-empty">Sin cuenta de inversión registrada.</p>
+    {% else %}
     <section class="invest-kpis">
         <article class="invest-kpi">
             <span>Aporte inicial</span>
@@ -281,15 +284,15 @@
         </article>
         <article class="invest-kpi">
             <span>ROI acumulado</span>
-            <strong>{{ kpis.roi_acumulado }}%</strong>
+            <strong>{% if portfolio_chart %}{{ kpis.roi_acumulado }}%{% else %}No disponible{% endif %}</strong>
         </article>
         <article class="invest-kpi">
             <span>ROI mensual</span>
-            <strong>{{ kpis.roi_mensual }}%</strong>
+            <strong>{% if portfolio_chart %}{{ kpis.roi_mensual }}%{% else %}No disponible{% endif %}</strong>
         </article>
         <article class="invest-kpi">
             <span>Tasa proyectada</span>
-            <strong>{{ kpis.tasa_proyectada }}%</strong>
+            <strong>{% if portfolio_chart %}{{ kpis.tasa_proyectada }}%{% else %}No disponible{% endif %}</strong>
         </article>
     </section>
 
@@ -303,6 +306,7 @@
                     </div>
                     <span class="invest-chip"><i class="bi bi-calendar3"></i>Corte {{ latest_cutoff_label }}</span>
                 </div>
+                {% if portfolio_chart %}
                 <div class="invest-chart-wrap" id="investChartWrap">
                     <div class="invest-chart-meta">
                         <div>
@@ -346,6 +350,7 @@
                         {% endfor %}
                     </div>
                 </div>
+                {% else %}<p class="invest-empty">Sin cortes registrados.</p>{% endif %}
             </div>
         </article>
 
@@ -414,10 +419,12 @@
                         </div>
                     </div>
                 </article>
+                {% empty %}<p class="invest-empty">Sin posiciones registradas.</p>
                 {% endfor %}
             </div>
         </div>
     </article>
+{% endif %}
 </div>
 {% endblock %}
 

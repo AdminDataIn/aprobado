@@ -6,7 +6,7 @@ from django.test import TestCase
 from django.utils import timezone
 
 from gestion_creditos.models import Credito, CuotaAmortizacion, HistorialEstado
-from gestion_creditos.services.credit_lifecycle import saldar_credito_formalmente
+from gestion_creditos.services.credit_lifecycle import CierreAdministrativoNoPermitido, saldar_credito_formalmente
 
 
 User = get_user_model()
@@ -26,7 +26,7 @@ class CreditLifecycleTest(TestCase):
             first_name='CLIENTE',
         )
 
-    def test_cierre_heredado_no_cambia_para_emprendimiento(self):
+    def test_cierre_heredado_bloqueado_en_ambas_lineas(self):
         credito = Credito.objects.create(
             usuario=self.cliente,
             linea=Credito.LineaCredito.EMPRENDIMIENTO,
@@ -65,25 +65,14 @@ class CreditLifecycleTest(TestCase):
             pagada=False,
         )
 
-        saldar_credito_formalmente(
-            credito,
-            actor=self.actor,
-            motivo='CIERRE CONTROLADO QA',
-            fecha_operacion=timezone.now(),
-        )
-
-        credito.refresh_from_db()
-        cuotas = list(credito.tabla_amortizacion.order_by('numero_cuota'))
-        self.assertEqual(credito.estado, Credito.EstadoCredito.PAGADO)
-        self.assertEqual(credito.saldo_pendiente, Decimal('0.00'))
-        self.assertEqual(credito.capital_pendiente, Decimal('0.00'))
-        self.assertIsNone(credito.fecha_proximo_pago)
-        self.assertTrue(all(cuota.pagada for cuota in cuotas))
-        self.assertEqual(cuotas[-1].monto_pagado, Decimal('120.00'))
-        self.assertTrue(
-            HistorialEstado.objects.filter(
-                credito=credito,
-                estado_nuevo=Credito.EstadoCredito.PAGADO,
-                usuario_modificacion=self.actor,
-            ).exists()
-        )
+        for linea in (Credito.LineaCredito.EMPRENDIMIENTO, Credito.LineaCredito.ADELANTO_NOMINA):
+            with self.subTest(linea=linea):
+                Credito.objects.filter(pk=credito.pk).update(linea=linea)
+                with self.assertRaises(CierreAdministrativoNoPermitido):
+                    saldar_credito_formalmente(credito, actor=self.actor)
+                credito.refresh_from_db()
+                self.assertEqual(credito.estado, Credito.EstadoCredito.ACTIVO)
+                self.assertEqual(credito.saldo_pendiente, Decimal('120.00'))
+                self.assertEqual(credito.capital_pendiente, Decimal('90.00'))
+                self.assertFalse(credito.tabla_amortizacion.get(numero_cuota=2).pagada)
+                self.assertFalse(HistorialEstado.objects.filter(credito=credito).exists())

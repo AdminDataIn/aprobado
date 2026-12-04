@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from django.conf import settings
 from django.shortcuts import render
 
 from ..models import InvestorAccount
@@ -131,8 +132,6 @@ def _build_real_payload(account):
         }
         for snapshot in snapshots
     ]
-    if not series:
-        series = [{'label': 'Sin corte', 'valor_total': Decimal('1')}]
 
     total_activo = sum((position.capital_activo for position in positions), Decimal('0.00'))
     total_alloc = total_activo or Decimal('1.00')
@@ -160,10 +159,10 @@ def _build_real_payload(account):
     ]
 
     return {
-        'is_demo_mode': not positions,
+        'is_demo_mode': False,
         'latest_cutoff_label': latest_snapshot.fecha_corte.strftime('%d/%m/%Y') if latest_snapshot else 'Sin corte',
         'portfolio_series': series,
-        'portfolio_chart': _build_chart_payload(series),
+        'portfolio_chart': _build_chart_payload(series) if series else None,
         'allocation_breakdown': allocation_breakdown,
         'positions_display': positions_display,
         'kpis': {
@@ -192,17 +191,8 @@ def investor_dashboard_view(request):
         'account_email': request.user.email or request.user.username,
     }
 
-    if not account:
+    if account:
+        context.update(_build_real_payload(account))
+    elif getattr(settings, 'COMMERCIAL_DEMO', False) is True:
         context.update(_build_demo_payload())
-        return render(request, 'inversionista/dashboard.html', context)
-
-    payload = _build_real_payload(account)
-    if payload['is_demo_mode']:
-        demo = _build_demo_payload()
-        payload['portfolio_series'] = demo['portfolio_series']
-        payload['portfolio_chart'] = demo['portfolio_chart']
-        payload['allocation_breakdown'] = demo['allocation_breakdown']
-        payload['positions_display'] = demo['positions_display']
-
-    context.update(payload)
     return render(request, 'inversionista/dashboard.html', context)

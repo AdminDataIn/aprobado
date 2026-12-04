@@ -1,8 +1,7 @@
 from .common import *
 from gestion_creditos.services.documentos_privados import exigir_acceso_credito, url_documento
 from gestion_creditos.services.credit_lifecycle import (
-    CierreAdministrativoNoPermitido, exigir_saldado_administrativo_permitido,
-    saldar_credito_formalmente,
+    exigir_saldado_administrativo_permitido,
 )
 from .common import _build_capacidad_descuento_context
 from django.http import QueryDict
@@ -805,40 +804,6 @@ def reconciliar_pago_manual_view(request, pago_id):
 def saldar_credito_formalmente_view(request, credito_id):
     credito = get_object_or_404(Credito, id=credito_id)
     exigir_saldado_administrativo_permitido(credito)
-    auth_key = request.POST.get('auth_key')
-    motivo = (request.POST.get('motivo_saldo') or '').strip()
-
-    if credito.estado == Credito.EstadoCredito.PAGADO:
-        messages.info(request, f"El crÃ©dito {credito.numero_credito} ya estÃ¡ saldado.")
-        return redirect('gestion:credito_detalle', credito_id=credito.id)
-
-    if credito.estado not in [Credito.EstadoCredito.ACTIVO, Credito.EstadoCredito.EN_MORA]:
-        messages.error(request, 'Solo se pueden saldar crÃ©ditos activos o en mora.')
-        return redirect('gestion:credito_detalle', credito_id=credito.id)
-
-    if not auth_key:
-        messages.error(request, 'La clave de autorizaciÃ³n es requerida.')
-        return redirect('gestion:credito_detalle', credito_id=credito.id)
-
-    if auth_key != getattr(settings, 'MANUAL_PAYMENT_AUTH_KEY', None):
-        messages.error(request, 'Clave de autorizaciÃ³n no vÃ¡lida.')
-        return redirect('gestion:credito_detalle', credito_id=credito.id)
-
-    try:
-        saldar_credito_formalmente(
-            credito,
-            actor=request.user,
-            motivo=motivo or 'CrÃ©dito saldado por cierre administrativo controlado.',
-            fecha_operacion=timezone.now(),
-        )
-        messages.success(request, f"CrÃ©dito {credito.numero_credito} saldado correctamente.")
-    except CierreAdministrativoNoPermitido:
-        raise
-    except Exception as exc:
-        logger.exception("Error al saldar formalmente el crÃ©dito %s", credito.numero_credito)
-        messages.error(request, f"No fue posible saldar el crÃ©dito: {exc}")
-
-    return redirect('gestion:credito_detalle', credito_id=credito.id)
 
 
 @staff_member_required

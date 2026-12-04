@@ -32,8 +32,7 @@ class Command(BaseCommand):
 
         if not options['apply']:
             self.stdout.write('Dry-run: no se aplicaron cambios.')
-            if credito.linea == Credito.LineaCredito.LIBRANZA:
-                self.stdout.write('El cierre administrativo directo de Libranza no está permitido.')
+            self.stdout.write('El cierre administrativo directo no está permitido.')
             return
 
         try:

@@ -1,0 +1,8 @@
+# V2-07A | Correctivos independientes de la consola
+Base 5329f33e. Sin migraciones, tareas ni cambios sobre registros existentes.
+
+* Inversionistas: en la base anterior se reprodujo INV-000241 tanto sin cuenta como con cuenta sin posiciones. Mostrar la cuenta, posiciones y cortes propios; sin corte no dibujar una serie de un peso. El ejemplo requiere COMMERCIAL_DEMO booleano explícito y no reemplaza una cuenta existente.
+* Billetera: la tarjeta contaba la lista de hasta veinte movimientos aprobados, procesados o rechazados ordenados por fecha de procesamiento. Ahora rotulada como ventana reciente, no como conteo diario. La consulta y los movimientos no cambian.
+* Saldar: vista staff con clave compartida y CLI --apply reutilizaban credit_lifecycle. Para Emprendimiento y Adelanto no había política de extinción autorizada; se marcaban cuotas pagadas y saldos en cero sin HistorialPago ni DetalleContablePago. Se conserva el endpoint denegado, CLI de diagnóstico y firma del servicio, sin capacidad de escritura. No se equiparan las políticas de estas líneas. Ningún llamante legítimo encontrado fuera de la vista/comando y sus alias. Pago, redondeo, conciliación, anulación y cancelación central quedan independientes.
+
+Publicación futura, solo con autorización: confirmar SHA base y diff; respaldo nuevo con restauración aislada; verificar cero migraciones, drenar los escritores afectados y renovar los procesos que cargan Django sin convivir con escritores antiguos no protegidos. Postchecks de lectura: detalle sin formulario, estados vacíos, tarjeta correcta y servicios centrales disponibles. Verificar contención y 14 triggers sin pagos reales. No retroceder al saldado inseguro; contener solo la vía afectada y corregir hacia adelante.
