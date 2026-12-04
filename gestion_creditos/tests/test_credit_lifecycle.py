@@ -26,10 +26,10 @@ class CreditLifecycleTest(TestCase):
             first_name='CLIENTE',
         )
 
-    def test_saldar_credito_formalmente_lo_deja_sin_residuos(self):
+    def test_cierre_heredado_no_cambia_para_emprendimiento(self):
         credito = Credito.objects.create(
             usuario=self.cliente,
-            linea=Credito.LineaCredito.LIBRANZA,
+            linea=Credito.LineaCredito.EMPRENDIMIENTO,
             estado=Credito.EstadoCredito.ACTIVO,
             numero_credito='CR-CLOSE-0001',
             monto_solicitado=Decimal('1000.00'),

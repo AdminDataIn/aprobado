@@ -1,5 +1,9 @@
 from .common import *
 from gestion_creditos.services.documentos_privados import exigir_acceso_credito, url_documento
+from gestion_creditos.services.credit_lifecycle import (
+    CierreAdministrativoNoPermitido, exigir_saldado_administrativo_permitido,
+    saldar_credito_formalmente,
+)
 from .common import _build_capacidad_descuento_context
 from django.http import QueryDict
 from gestion_creditos.models import CuotaAmortizacion, DetalleContablePago, ReestructuracionCredito
@@ -800,6 +804,7 @@ def reconciliar_pago_manual_view(request, pago_id):
 @require_POST
 def saldar_credito_formalmente_view(request, credito_id):
     credito = get_object_or_404(Credito, id=credito_id)
+    exigir_saldado_administrativo_permitido(credito)
     auth_key = request.POST.get('auth_key')
     motivo = (request.POST.get('motivo_saldo') or '').strip()
 
@@ -820,8 +825,6 @@ def saldar_credito_formalmente_view(request, credito_id):
         return redirect('gestion:credito_detalle', credito_id=credito.id)
 
     try:
-        from gestion_creditos.services.credit_lifecycle import saldar_credito_formalmente
-
         saldar_credito_formalmente(
             credito,
             actor=request.user,
@@ -829,6 +832,8 @@ def saldar_credito_formalmente_view(request, credito_id):
             fecha_operacion=timezone.now(),
         )
         messages.success(request, f"CrÃ©dito {credito.numero_credito} saldado correctamente.")
+    except CierreAdministrativoNoPermitido:
+        raise
     except Exception as exc:
         logger.exception("Error al saldar formalmente el crÃ©dito %s", credito.numero_credito)
         messages.error(request, f"No fue posible saldar el crÃ©dito: {exc}")

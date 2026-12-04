@@ -2,7 +2,9 @@ from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
 from gestion_creditos.models import Credito
-from gestion_creditos.services.credit_lifecycle import saldar_credito_formalmente
+from gestion_creditos.services.credit_lifecycle import (
+    CierreAdministrativoNoPermitido, saldar_credito_formalmente,
+)
 
 
 class Command(BaseCommand):
@@ -29,15 +31,20 @@ class Command(BaseCommand):
         )
 
         if not options['apply']:
-            self.stdout.write('Dry-run: no se aplicaron cambios. Usa --apply para saldar formalmente.')
+            self.stdout.write('Dry-run: no se aplicaron cambios.')
+            if credito.linea == Credito.LineaCredito.LIBRANZA:
+                self.stdout.write('El cierre administrativo directo de Libranza no está permitido.')
             return
 
-        credito = saldar_credito_formalmente(
-            credito,
-            actor=None,
-            motivo=options['motivo'],
-            fecha_operacion=timezone.now(),
-        )
+        try:
+            credito = saldar_credito_formalmente(
+                credito,
+                actor=None,
+                motivo=options['motivo'],
+                fecha_operacion=timezone.now(),
+            )
+        except CierreAdministrativoNoPermitido as exc:
+            raise CommandError(str(exc)) from exc
         self.stdout.write(
             self.style.SUCCESS(
                 f'Credito {credito.numero_credito} saldado. Estado={credito.estado} | '

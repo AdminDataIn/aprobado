@@ -657,6 +657,7 @@
                 </div>
                 {% endif %}
 
+                {% if credito.linea != 'LIBRANZA' %}
                 {% if credito.estado == 'ACTIVO' or credito.estado == 'EN_MORA' %}
                 <div class="card" style="margin-bottom: 2rem;">
                     <div class="card-header bg-success text-white">
@@ -684,6 +685,8 @@
                         </form>
                     </div>
                 </div>
+                {% endif %}
+
                 {% endif %}
 
                 <!-- Manual Payment -->

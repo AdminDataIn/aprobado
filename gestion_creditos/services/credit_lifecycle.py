@@ -2,10 +2,22 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 
+from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.utils import timezone
 
 from gestion_creditos.models import Credito, CuotaAmortizacion, HistorialEstado
+
+
+class CierreAdministrativoNoPermitido(PermissionDenied):
+    pass
+
+
+def exigir_saldado_administrativo_permitido(credito):
+    if credito.linea == Credito.LineaCredito.LIBRANZA:
+        raise CierreAdministrativoNoPermitido(
+            'El cierre administrativo directo de Libranza no está permitido.'
+        )
 
 
 @transaction.atomic
@@ -13,6 +25,9 @@ def saldar_credito_formalmente(credito, *, actor=None, motivo='', fecha_operacio
     """
     Cierra formalmente un crédito dejándolo en estado PAGADO sin residuos.
     """
+    # Validate the stored product under lock, never a caller-supplied product or state.
+    credito = Credito.objects.select_for_update().get(pk=credito.pk)
+    exigir_saldado_administrativo_permitido(credito)
     if credito.estado == Credito.EstadoCredito.PAGADO:
         return credito
 
@@ -22,11 +37,6 @@ def saldar_credito_formalmente(credito, *, actor=None, motivo='', fecha_operacio
     else:
         fecha_pago = datetime.combine(fecha_operacion, datetime.min.time(), tzinfo=timezone.get_current_timezone())
 
-    credito = (
-        Credito.objects.select_for_update()
-        .prefetch_related('tabla_amortizacion')
-        .get(pk=credito.pk)
-    )
     estado_anterior = credito.estado
     cuotas_pendientes = list(credito.tabla_amortizacion.filter(pagada=False).order_by('numero_cuota'))
 
