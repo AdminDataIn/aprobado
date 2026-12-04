@@ -266,7 +266,9 @@
         </p>
     </section>
 
-    {% if not account and not is_demo_mode %}
+    {% if unverified_portfolio %}
+    <p class="invest-empty">Información de portafolio no disponible para consulta.</p>
+    {% elif not account and not is_demo_mode %}
     <p class="invest-empty">Sin cuenta de inversión registrada.</p>
     {% else %}
     <section class="invest-kpis">

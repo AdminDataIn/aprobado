@@ -191,8 +191,16 @@ def investor_dashboard_view(request):
         'account_email': request.user.email or request.user.username,
     }
 
-    if account:
+    demo = getattr(settings, 'COMMERCIAL_DEMO', False) is True
+    if account and (account.events.filter(titulo='[DEMO] Portafolio demo cargado').exists()
+                    or account.positions.filter(descripcion__startswith='[DEMO]').exists()):
+        # Seed snapshots are not individually tagged; a mixed history cannot be certified.
+        if demo:
+            context.update(_build_real_payload(account), is_demo_mode=True)
+        else:
+            context['unverified_portfolio'] = True
+    elif account:
         context.update(_build_real_payload(account))
-    elif getattr(settings, 'COMMERCIAL_DEMO', False) is True:
+    elif demo:
         context.update(_build_demo_payload())
     return render(request, 'inversionista/dashboard.html', context)

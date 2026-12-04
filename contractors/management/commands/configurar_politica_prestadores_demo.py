@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from aprobado_web.demo_guard import require_fixture_storage
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
@@ -73,6 +74,7 @@ class Command(BaseCommand):
 
     @transaction.atomic
     def handle(self, *args, **options):
+        require_fixture_storage()
         financiera, financiera_creada = self._configuracion_financiera()
         politica, politica_creada = self._politica(financiera)
         bandas_creadas = self._bandas(politica)

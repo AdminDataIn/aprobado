@@ -2,6 +2,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from aprobado_web.demo_guard import require_fixture_storage
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
@@ -27,6 +28,7 @@ class Command(BaseCommand):
         parser.add_argument('--clear-demo', action='store_true', help='Borra el portafolio demo y sale sin recrearlo.')
 
     def handle(self, *args, **options):
+        require_fixture_storage()
         email = options['email'].strip().lower()
         reset_demo = options['reset_demo']
         clear_demo = options['clear_demo']

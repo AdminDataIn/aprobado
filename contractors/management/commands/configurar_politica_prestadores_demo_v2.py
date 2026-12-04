@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from aprobado_web.demo_guard import require_fixture_storage
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
@@ -34,6 +35,7 @@ class Command(BaseCommand):
 
     @transaction.atomic
     def handle(self, *args, **options):
+        require_fixture_storage()
         if options['activar']:
             raise CommandError(
                 'Este comando no activa politicas DEMO. Activa la politica mediante control administrativo.'

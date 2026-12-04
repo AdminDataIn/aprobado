@@ -2,6 +2,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from aprobado_web.demo_guard import require_fixture_storage
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
@@ -40,6 +41,7 @@ class Command(BaseCommand):
 
     @transaction.atomic
     def handle(self, *args, **options):
+        require_fixture_storage()
         User = get_user_model()
         email = (options['email'] or '').strip().lower()
         empresa_nombre = (options['empresa'] or '').strip()
