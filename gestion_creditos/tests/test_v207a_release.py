@@ -13,9 +13,14 @@ class ReleaseTopology(SimpleTestCase):
 
     def test_nolabs(self):
         self.assertFalse((Path(settings.BASE_DIR)/'deploy/staging').exists())
-        for path in ('/gestion/v2-lab/', '/gestion/v2/recorridos/prestadores/',
-                     '/gestion/v2/originacion/libranza/1/accion/desembolsar/',
+        for path in ('/gestion/v2-lab/', '/gestion/v2/recorridos/prestadores/'):
+            with self.assertRaises(Resolver404):
+                resolve(path)
+        for path in ('/gestion/v2/originacion/libranza/1/accion/desembolsar/',
                      '/gestion/v2/originacion/prestadores/1/decision/', '/gestion/v2/tesoreria/breb/1/decidir/'):
+            if settings.ADMIN_CONSOLA_V2 and settings.ADMIN_CONSOLA_V2_OPERACIONES:
+                self.assertEqual(resolve(path).namespace,'gestion')
+                continue
             with self.assertRaises(Resolver404):
                 resolve(path)
         self.assertFalse({'commercial_seed','commercial_access'} & get_commands().keys())
@@ -48,7 +53,10 @@ class ReadOnlyConsole(TransactionTestCase):
                 self.assertNotContains(r,'Recorridos comerciales')
 
     def test_no_writers(self):
-        for suffix in ('','originacion/','tesoreria/individual/1/','tesoreria/actas/1/','reportes/financieros/'):
+        suffixes = ['','originacion/','reportes/financieros/']
+        if not settings.ADMIN_CONSOLA_V2_OPERACIONES:
+            suffixes += ['tesoreria/individual/1/','tesoreria/actas/1/']
+        for suffix in suffixes:
             self.assertEqual(self.client.post('/gestion/v2/'+suffix,secure=True).status_code,405)
 
     def test_access(self):

@@ -10,6 +10,10 @@ from .indicadores_v1 import puede_consultar
 BASE = settings.STATIC_URL.rstrip('/') + '/consola_v2/r1/'
 API = '/gestion/api/v1/indicadores/'
 
+def operaciones_habilitadas():
+    return settings.ADMIN_CONSOLA_V2 and settings.ADMIN_CONSOLA_V2_OPERACIONES
+
+
 def private(fn):
     @never_cache
     @require_GET

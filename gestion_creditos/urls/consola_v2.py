@@ -1,4 +1,5 @@
-"""Read-only console; mounted only when explicitly enabled."""
+"""Mount administrative writers independently of the consultation console."""
+from django.conf import settings
 from django.urls import path
 from gestion_creditos.views.cartera_v2 import workspace
 from gestion_creditos.views.consola_v2 import console
@@ -31,3 +32,9 @@ urlpatterns += [
     path('originacion/', orig.center, name='v2o-list'),
     path('originacion/<slug:product>/<int:pk>/', orig.center, name='v2o-file'),
 ]
+if settings.ADMIN_CONSOLA_V2_OPERACIONES:
+    urlpatterns += [path('tesoreria/breb/<int:pk>/'+action+'/',center,{'section':'breb','action':action},name='v2t-'+action) for action in ('resolver','decidir')]
+    urlpatterns += [
+        path('originacion/prestadores/<int:pk>/decision/', orig.internal, name='v2o-internal'),
+        path('originacion/libranza/<int:pk>/accion/<slug:action>/', orig.decide, name='v2o-decide'),
+    ]

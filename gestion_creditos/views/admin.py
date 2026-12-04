@@ -661,6 +661,9 @@ def confirmar_desembolso_view(request, credito_id):
 @staff_member_required
 @require_POST
 def agregar_pago_manual_view(request, credito_id):
+    if hasattr(request.user, 'perfil_pagador'):
+        from django.core.exceptions import PermissionDenied
+        raise PermissionDenied
     credito = get_object_or_404(Credito, id=credito_id)
     monto = request.POST.get('monto')
     auth_key = request.POST.get('auth_key')

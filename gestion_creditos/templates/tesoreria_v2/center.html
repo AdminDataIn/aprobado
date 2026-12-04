@@ -4,9 +4,12 @@
 <header class="pagehead"><div><span class="eyebrow"><i></i> OPERACIONES FINANCIERAS</span><h1>{% firstof titulo title %}</h1></div><span class="badge">{{ moment|date:'d/m/Y' }} · COP</span></header>
 <nav class="file-tabs" aria-label="Tesorería" hx-boost="true" hx-target="#treasury" hx-select="#treasury" hx-swap="outerHTML" hx-push-url="true">{% for key,label,url in menu %}<a href="{{ url }}" {% if key == section %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
 {% for message in messages %}<p role="status" class="notice">{{ message }}</p>{% endfor %}
-{% if not writable and section != 'resumen' %}<p class="panelnote">Solo consulta. Las operaciones se confirman en la consola original.</p>{% endif %}
+{% if not writable and section != 'resumen' %}<p class="panelnote">Consola de consulta. Las operaciones autorizadas continúan en la consola clásica.</p>{% endif %}
 {% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
-{% if section == 'breb' %}{% include 'tesoreria_v2/breb.html' %}
+{% if acta %}{% include 'tesoreria_v2/acta.html' %}
+{% elif form %}{% include 'tesoreria_v2/preparar.html' %}
+{% elif manual %}{% include 'tesoreria_v2/manual.html' %}
+{% elif section == 'breb' %}{% include 'tesoreria_v2/breb.html' %}
 {% elif section == 'resumen' %}
 <div class="cards">{% include 'tesoreria_v2/metric.html' with m=recorded label='Pagos registrados' note='Pagos exitosos · fecha de registro' %}{% include 'tesoreria_v2/metric.html' with m=posted label='Recaudo aplicado' note='Asientos · fecha de aplicación' %}{% if received %}{% include 'tesoreria_v2/metric.html' with m=received label='Transferencias de actas aplicadas' note='Solo actas propias · fecha valor; no total bancario' %}{% endif %}{% if pending %}{% include 'tesoreria_v2/metric.html' with m=pending label='Pendiente de verificación' note='Reportes BRE-B abiertos · no aplicado' %}{% endif %}</div>
 {% if received %}<section class="panel"><div class="panelhead"><h2>Últimas conciliaciones</h2><a href="{% url 'gestion:v2t-actas' %}">Ver todas →</a></div><div class="scroll"><table><thead><tr><th>Acta</th><th>Empresa</th><th>Fecha valor</th><th>Transferencia</th><th>Estado</th></tr></thead><tbody>{% for a in recent %}<tr><th><a href="{% url 'gestion:v2t-acta' a.pk %}">#{{ a.pk }} · {% if a.tipo == 'AGRUPADO' %}Recaudo agrupado{% elif a.tipo == 'CANCELACION' %}Cancelación anticipada{% else %}Sin clasificar{% endif %}</a></th><td>{{ a.empresa }}</td><td>{{ a.fecha_valor|date:'d/m/Y' }}</td><td>{{ a.recibido|cop }}</td><td>{{ a.aplicado_en|yesno:'Aplicada,Preparada' }}</td></tr>{% empty %}<tr><td colspan="5">Sin actas propias.</td></tr>{% endfor %}</tbody></table></div></section>{% endif %}

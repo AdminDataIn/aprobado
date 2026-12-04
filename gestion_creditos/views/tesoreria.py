@@ -23,7 +23,11 @@ def recuperacion_manual(actor, credito, referencia, archivo):
     detalle = getattr(credito,'detalle_libranza',None)
     if not servicio.es_operador(actor) or credito.linea != 'LIBRANZA' or not detalle or detalle.es_prestador_servicios:
         return None
-    empresa = credito.detalle_libranza.empresa_id
+    return recuperacion_empresa(actor, detalle.empresa_id, referencia, archivo)
+
+
+def recuperacion_empresa(actor, empresa, referencia, archivo):
+    servicio.exigir_operador(actor)
     ref = normalizar_ref(referencia)
     h = calcular_hash_archivo(archivo) if archivo else None
     filtro = Q(referencia=ref) if ref else Q(pk__in=[])
@@ -100,7 +104,7 @@ def empresas_agrupado(request):
 @staff_member_required
 @never_cache
 @require_http_methods(['GET','POST'])
-def agrupado(request,empresa_id):
+def agrupado(request,empresa_id,*,present=render):
     servicio.exigir_operador(request.user)
     e = get_object_or_404(Empresa,pk=empresa_id)
     form = AgrupadoForm(request.POST or None,request.FILES or None,empresa=e,initial={'previo':request.GET.get('previo')})
@@ -127,14 +131,14 @@ def agrupado(request,empresa_id):
             form.add_error(None,exc)
     recientes = Acta.objects.filter(empresa=e,actor=request.user,tipo='AGRUPADO').order_by('-pk')[:20]
     soportes = Paginator(form.previos,25).get_page(request.GET.get('pagina'))
-    return render(request,'gestion_creditos/tesoreria.html',dict(form=form,titulo=f'Registrar pago agrupado · {e}',
+    return present(request,'gestion_creditos/tesoreria.html',dict(form=form,titulo=f'Registrar pago agrupado · {e}',
                   recientes=recientes,pagos_empresa=soportes))
 
 
 @staff_member_required
 @never_cache
 @require_http_methods(['GET','POST'])
-def cancelar(request,credito_id):
+def cancelar(request,credito_id,*,present=render):
     servicio.exigir_operador(request.user)
     c = get_object_or_404(Credito,pk=credito_id,linea='LIBRANZA',detalle_libranza__es_prestador_servicios=False)
     form = TransferenciaForm(request.POST or None,request.FILES or None)
@@ -146,7 +150,7 @@ def cancelar(request,credito_id):
         except ValidationError as exc:
             form.add_error(None,exc)
     recientes = Acta.objects.filter(tipo='CANCELACION',actor=request.user,seleccion__credito=c.pk).order_by('-pk')[:20]
-    return render(request,'gestion_creditos/tesoreria.html',{'form':form,'titulo':'Cancelar anticipadamente','credito':c,'recientes':recientes})
+    return present(request,'gestion_creditos/tesoreria.html',{'form':form,'titulo':'Cancelar anticipadamente','credito':c,'recientes':recientes})
 
 
 @staff_member_required
@@ -162,7 +166,7 @@ def soporte(request,pk):
 @staff_member_required
 @never_cache
 @require_http_methods(['GET','POST'])
-def acta(request,pk):
+def acta(request,pk,*,present=render):
     servicio.exigir_operador(request.user)
     a = get_object_or_404(Acta,pk=pk,actor=request.user)
     error = None
@@ -172,5 +176,5 @@ def acta(request,pk):
             return redirect('gestion:tesoreria_acta',pk=a.pk)
         except ValidationError as exc:
             error = '; '.join(exc.messages)
-    return render(request,'gestion_creditos/tesoreria.html',dict(titulo='Conciliación del recaudo',acta=a,
+    return present(request,'gestion_creditos/tesoreria.html',dict(titulo='Conciliación del recaudo',acta=a,
                   revision=servicio.revision(a),error=error), status=409 if error else 200)

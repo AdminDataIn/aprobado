@@ -584,4 +584,5 @@ if DJANGO_CELERY_BEAT_AVAILABLE:
 
 # The separately authorized administrative console is read-only and off by default.
 ADMIN_CONSOLA_V2 = os.environ.get('APROBADO_ADMIN_CONSOLA_V2', '') == '1'
+ADMIN_CONSOLA_V2_OPERACIONES = os.environ.get('APROBADO_ADMIN_CONSOLA_V2_OPERACIONES') == '1'
 

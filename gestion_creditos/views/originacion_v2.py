@@ -1,27 +1,36 @@
-"""Read models for administrative originations. Stages group native states; they never advance them."""
+"""Read models for staging originations. Stages group native states; they never advance them."""
 from collections import Counter
 from datetime import date
 from urllib.parse import urlencode
 
-from django.core.exceptions import PermissionDenied
+from django.core import signing
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator, EmptyPage
 from django.db import transaction
 from django.db.models import Case, Count, Exists, F, OuterRef, Q, Subquery, Value, CharField, When
 from django.db.models.functions import Cast, Concat
-from django.http import Http404
-from django.shortcuts import get_object_or_404, render
+from django.http import Http404, HttpResponseBadRequest
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils import timezone
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_POST
 
 from contractors.models import ContractorApplication as App, ContractorApplicationDocument as Doc
 from contractors.models import DOCUMENTOS_OBLIGATORIOS_PRESTADOR, AprobacionInternaPrestador as Gate, RequerimientoSubsanacionPrestador
+from contractors.forms import AccionAprobacionInternaPrestadorForm as GateForm
+from contractors.services.aprobacion_interna import aprobar_para_originar, devolver_a_revision
 from contractors.services.capacidad_contractual import obtener_configuracion_simulador_prestador
 from contractors.services.horizonte_simulacion import horizonte_para_solicitud
 from gestion_creditos.models import Credito, OrigenCreditoPrestador
+from gestion_creditos.services.anulacion_credito import ESTADOS_ANULABLES_POR_ERROR_DATOS, anular_credito_por_error_datos
+from gestion_creditos.services.desembolso_credito import confirmar_desembolso_credito
 from gestion_creditos.services.documentos_privados import DOCUMENTOS, exigir_acceso_credito, url_documento
 from gestion_creditos.services.indicadores_v1 import universo
 from gestion_creditos.services.reporte_sme import cierre_solo_lectura
-from .consola_acceso import BASE as ASSETS, private
+from .consola_acceso import BASE as ASSETS, private, operaciones_habilitadas
 from .consola_v2 import BASE
+from .indicadores_v1 import puede_consultar
 
 L, P = 'libranza', 'prestadores'
 PRODUCTS = {L: 'Libranza', P: 'Prestadores'}
@@ -245,6 +254,18 @@ def pre_detail(o,user,tab):
     return dict(fields=fields,documents=docs,events=events,hint=hint,credit=credit,empresa=o.empresa,ref=f'PS-{o.pk}',created=o.created_at,gate=gate)
 
 
+def revision(obj, actor, action):
+    names=('estado','monto_aprobado','monto_solicitado','plazo','tasa_interes','monto_autorizado','plazo_autorizado','updated_at')
+    return [obj._meta.label, str(obj.pk), str(actor.pk), action, *[str(getattr(obj,n,'')) for n in names]]
+
+
+def confirmada(request,obj,action):
+    try:
+        return signing.loads(request.POST.get('revision',''),salt='v205c',max_age=900)==revision(obj,request.user,action)
+    except signing.BadSignature:
+        return False
+
+
 @transaction.non_atomic_requests
 @private
 def center(request,product=None,pk=None):
@@ -272,6 +293,87 @@ def center(request,product=None,pk=None):
                 if c and request.user.has_perm('gestion_creditos.view_credito'):
                     org=getattr(getattr(c,'detalle_libranza',None),'empresa_id',None)
                     ctx['financial']=link(BASE+f'empresas/{org or 0}/creditos/{c.pk}/',{'producto':product.upper()})
+                if product==L and operaciones_habilitadas() and obj.usuario_id!=request.user.pk and request.user.has_perm('gestion_creditos.change_credito'):
+                    ctx['action']=('anular' if tab=='resumen' and obj.estado in ESTADOS_ANULABLES_POR_ERROR_DATOS else
+                                   'desembolsar' if tab=='desembolso' and obj.estado=='PENDIENTE_TRANSFERENCIA' else None)
+                    if ctx['action']:
+                        ctx['revision']=signing.dumps(revision(obj,request.user,ctx['action']),salt='v205c')
+                if product==P and tab=='aprobaciones' and obj.usuario_id!=request.user.pk and operaciones_habilitadas() and request.user.has_perms(GATE_PERMS):
+                    gate=ctx.get('gate')
+                    if gate and gate.estado in ('PENDIENTE','EN_ANALISIS'):
+                        form=GateForm(initial={'monto_autorizado':gate.monto_autorizado,'plazo_autorizado':gate.plazo_autorizado})
+                        form.fields['accion'].choices=[('APROBAR','Aprobar oferta interna'),('DEVOLVER','Devolver a revisión')]
+                        ctx.update(gate_form=form,revision=signing.dumps(revision(gate,request.user,'gate'),salt='v205c'))
             return render(request,'originacion_v2/center.html',ctx)
     except (ValueError,EmptyPage):
         return render(request,'originacion_v2/center.html',dict(ctx,error='Filtros o página no válidos.'),status=400)
+
+
+@never_cache
+@require_POST
+def decide(request,pk,action):
+    if not operaciones_habilitadas():
+        raise Http404
+    u=request.user
+    if not puede_consultar(u) or not u.has_perms([PERMS[L],'gestion_creditos.change_credito']):
+        raise PermissionDenied
+    if request.POST.get('confirmar')!='si':
+        return HttpResponseBadRequest('Falta la confirmación explícita.')
+    try:
+        p=filters(request.GET,permitted(u))
+    except ValueError:
+        return HttpResponseBadRequest('Filtros no válidos.')
+    with transaction.atomic():
+        c=get_object_or_404(qs_for(L).select_for_update(of=('self',)),pk=pk)
+        if c.usuario_id==u.pk:
+            raise PermissionDenied
+        try:
+            if not confirmada(request,c,action):
+                raise ValidationError('Revisa nuevamente las condiciones antes de confirmar.')
+            if action=='anular':
+                anular_credito_por_error_datos(credito=c,actor=u,motivo=request.POST.get('motivo',''))
+            elif action=='desembolsar':
+                confirmar_desembolso_credito(credito=c,actor=u,comprobante=request.FILES.get('comprobante'))
+            else:
+                raise Http404
+        except ValidationError as exc:
+            return render(request,'originacion_v2/center.html',dict(context(),error=' '.join(exc.messages),
+                          back=reverse('gestion:v2o-file',args=[L,pk])),status=409)
+    return redirect(link(reverse('gestion:v2o-file',args=[L,pk]),p,tab='historial'))
+
+
+GATE_PERMS=(PERMS[P],'contractors.can_view_contractor_internal_approval','contractors.can_decide_contractor_internal_approval')
+
+
+@never_cache
+@require_POST
+def internal(request,pk):
+    if not operaciones_habilitadas():
+        raise Http404
+    u=request.user
+    if not puede_consultar(u) or not u.has_perms(GATE_PERMS):
+        raise PermissionDenied
+    try:
+        p=filters(request.GET,permitted(u))
+    except ValueError:
+        return HttpResponseBadRequest('Filtros no válidos.')
+    form=GateForm(request.POST)
+    if request.POST.get('confirmar')!='si' or not form.is_valid() or form.cleaned_data['accion'] not in ('APROBAR','DEVOLVER'):
+        return HttpResponseBadRequest('Revisa la decisión, sus condiciones y la confirmación.')
+    back=link(reverse('gestion:v2o-file',args=[P,pk]),p,tab='aprobaciones')
+    try:
+        with transaction.atomic():
+            obj=get_object_or_404(qs_for(P),pk=pk)
+            if obj.usuario_id==u.pk:
+                raise PermissionDenied
+            gate=obj.aprobaciones_internas.select_for_update().order_by('-creada_en','-pk').first()
+            if not gate or not confirmada(request,gate,'gate'):
+                raise ValidationError('La oferta cambió o la revisión caducó.')
+            data=form.cleaned_data
+            if data['accion']=='APROBAR':
+                aprobar_para_originar(gate,actor=u,monto_autorizado=data['monto_autorizado'],plazo_autorizado=data['plazo_autorizado'],comentario_interno=data['comentario_interno'])
+            else:
+                devolver_a_revision(gate,actor=u,motivo=data['motivo'],comentario_interno=data['comentario_interno'])
+    except ValidationError as exc:
+        return render(request,'originacion_v2/center.html',dict(context(),error=' '.join(exc.messages),back=back),status=409)
+    return redirect(back)
