@@ -52,14 +52,14 @@ class SegregacionAbonoTests(PagoBREBBaseMixin, TestCase):
                     self.assertEqual(self.post(accion, credito).status_code, 404)
         self.assertEqual(antes, self.estado())
 
-    def test_revision_necesaria_y_no_transferible(self):
+    def test_confirmacion_directa_no_admite_revision_propia_ni_transferida(self):
         antes = self.estado()
-        self.assertEqual(self.post('confirmar', self.em).status_code, 409)
+        self.assertEqual(self.post('confirmar', self.em).status_code, 403)
         self.assertEqual(self.post('analizar', self.em).status_code, 200)
-        self.assertEqual(self.post('confirmar', self.otro).status_code, 409)
+        self.assertEqual(self.post('confirmar', self.otro).status_code, 403)
         self.assertEqual(self.post('confirmar', self.lib).status_code, 404)
-        self.assertEqual(self.post('confirmar', self.em, monto_capital='999').status_code, 409)
-        self.assertEqual(self.post('confirmar', self.em, tipo_abono='CAPITAL').status_code, 409)
+        self.assertEqual(self.post('confirmar', self.em, monto_capital='999').status_code, 403)
+        self.assertEqual(self.post('confirmar', self.em, tipo_abono='CAPITAL').status_code, 403)
         self.assertEqual(antes, self.estado())
 
     def test_producto_o_titular_cambiado_tras_revision(self):
@@ -91,13 +91,20 @@ class SegregacionAbonoTests(PagoBREBBaseMixin, TestCase):
             self.assertEqual(self.post(accion, self.em).status_code, 302)
         self.assertEqual(antes, self.estado())
 
-    def test_emprendimiento_revision_y_confirmacion_legitimas(self):
-        self.assertEqual(self.post('analizar', self.em).status_code, 200)
-        respuesta = self.post('confirmar', self.em)
-        self.assertEqual(respuesta.status_code, 200, respuesta.content)
-        self.assertEqual(respuesta.json()['tipo_abono'], self.tipo)
-        self.assertEqual(HistorialPago.objects.get(credito=self.em).monto, Decimal('10000'))
-        self.assertTrue(ReestructuracionCredito.objects.filter(credito=self.em, tipo_abono=self.tipo).exists())
+    def test_revision_valida_no_es_recaudo_ni_alcanza_el_escritor(self):
+        antes = self.estado()
+        with patch.object(solicitudes.credit_services, 'aplicar_abono_credito') as escritor:
+            for tipo in ('CUOTAS', 'CAPITAL', self.tipo):
+                with self.subTest(tipo=tipo):
+                    simulacion = self.post('analizar', self.em, tipo_abono=tipo)
+                    self.assertEqual(simulacion.status_code, 200)
+                    self.assertTrue(simulacion.json()['success'])
+                    self.assertEqual(self.post('confirmar', self.em, tipo_abono=tipo).status_code, 403)
+            r = self.client.post(f'/emprendimiento/mi-credito/{self.em.pk}/confirmar-abono/',
+                {'confirmacion':'true', 'referencia':'DECLARADA-QA'}, HTTP_HOST='localhost', secure=True)
+            self.assertEqual(r.status_code, 403)
+            escritor.assert_not_called()
+        self.assertEqual(antes, self.estado())
 
     def test_preparacion_pasarela_no_acepta_revision_de_otro_credito(self):
         self.assertEqual(self.post('analizar', self.em, tipo_abono='CAPITAL').status_code, 200)

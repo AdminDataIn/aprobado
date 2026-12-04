@@ -61,3 +61,22 @@ sin sustituir decisiones del pagador. Solo entonces, y con autorización expresa
 para habilitar, ejecutar el paso 4. Si falla algún control, permanecer en 1/0.
 Para desactivar únicamente escrituras V2, ejecutar el paso 5 sin retirar este
 correctivo. No probar rechazos financieros con POST en producción.
+
+### Confirmación directa sin recepción acreditada
+
+El candidato posterior a `9f85125c` conserva el análisis del titular como simulación
+y devuelve 403 en el POST de confirmación directa de un crédito propio de
+Emprendimiento. Este controlador no dispone de evidencia independiente que lo
+autorice a contabilizar: no acepta excepciones por rol, referencia ni revisión.
+No se ha cambiado el Core, el procesamiento Wompi, el recaudo administrativo ni
+el plan de ningún crédito. No se atribuyen pagos históricos a esta vía.
+
+Hasta publicar este segundo SHA, el bloqueo por producto **no** corrige el riesgo
+para el propio crédito de Emprendimiento. Mantener V2 en 1/0. Si se requiere
+contención previa, solicitar autorización independiente para denegar únicamente
+POST en la ruta clásica de confirmación del host de Emprendimiento. Excluir
+análisis, preparación de pasarela y callbacks; no usar la contención global BRE-B.
+Tras autorizar el correctivo, publicar primero en 1/0; comprobar el nuevo proceso,
+drenar los antiguos y verificar el SHA y la integridad. Habilitar operaciones solo
+con autorización adicional, permisos revalidados y postchecks conformes; ante
+incidencia volver a 1/0 sin volver al escritor vulnerable ni repetir cobros.
