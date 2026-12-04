@@ -1,0 +1,224 @@
+"""Private staging workspaces. GET only; all financial reads share one read-only snapshot."""
+from datetime import date
+from urllib.parse import urlencode
+
+from django.core.paginator import Paginator, EmptyPage
+from django.db import transaction
+from django.db.models import Q,F,Sum,Count
+from django.http import Http404
+from django.shortcuts import get_object_or_404,render
+from django.urls import reverse
+from django.utils import timezone
+from django.views.decorators.vary import vary_on_headers
+
+from usuarios.models import PerfilPagador
+from gestion_creditos.models import (Credito,Empresa,CuotaAmortizacion,DetalleContablePago,
+    HistorialPago,HistorialEstado,OperacionTesoreriaLibranza as Acta,ReestructuracionCredito)
+from gestion_creditos.services import cartera_v2 as projection
+from gestion_creditos.services.indicadores_v1 import universo,puente,resumen,periodo,RESIDUO
+from gestion_creditos.services.reporte_sme import ZONA,cierre_solo_lectura
+from gestion_creditos.services.documentos_privados import exigir_acceso_credito
+from gestion_creditos.services.tesoreria_libranza import es_operador
+from .consola_acceso import BASE as ASSETS,private
+from .consola_v2 import BASE,operations
+
+SIZE=10
+COMPANY={'creditos':'Créditos','indicadores':'Indicadores','pendientes':'Cuotas pendientes',
+         'pagadores':'Pagadores','recaudos':'Recaudos'}
+FILE={'resumen':'Resumen','cuotas':'Plan y cuotas','pagos':'Pagos y aplicaciones',
+      'documentos':'Documentación','historial':'Historial','conciliacion':'Conciliaciones'}
+PERIOD=('producto','desde','corte')
+DKEYS=('q','orden','convenio','pe')
+PKEYS=('buscar','empresa','estado','orden_c','pc')
+ALLOWED=set(PERIOD+DKEYS+PKEYS+('tab','pagina','origen','de','pp','pa','pq'))
+def url(path,args):
+    query=urlencode({k:v for k,v in args.items() if v not in ('',None)})
+    return path+('?' + query if query else '')
+
+def clean(query,today):
+    if set(query)-ALLOWED or any(len(query.getlist(k))!=1 for k in query):
+        raise ValueError
+    p={k:v.strip() for k,v in query.items() if v.strip()}
+    rules={'producto':[*Credito.LineaCredito.values,'PRESTADORES'],'estado':Credito.EstadoCredito.values,
+           'orden':['nombre','creditos','id'],'orden_c':['id','reciente','numero'],
+           'convenio':['activo','inactivo'],'origen':['cartera','empresas'],'de':['plan','pagos']}
+    if any(k in p and p[k] not in values for k,values in rules.items()):raise ValueError
+    if any(len(p.get(k,''))>80 for k in ('q','buscar')):raise ValueError
+    for k in ('empresa','pe','pc','pagina','pp','pa','pq'):
+        if k in p and (not p[k].isascii() or not p[k].isdigit() or len(p[k])>10 or (k!='empresa' and int(p[k])<1)):
+            raise ValueError
+    cut=date.fromisoformat(p['corte']) if 'corte' in p else today
+    since=date.fromisoformat(p['desde']) if 'desde' in p else None
+    if cut>today or since and since>cut:raise ValueError
+    return p,cut,since
+
+def data_page(ctx, qs, p, key, path):
+    n=int(p.get(key,1))
+    page=Paginator(qs,SIZE).page(n)
+    ctx['prev']=url(path,{**p,key:n-1}) if page.has_previous() else None
+    ctx['next']=url(path,{**p,key:n+1}) if page.has_next() else None
+    ctx.update(page=n,pages=page.paginator.num_pages,total=page.paginator.count)
+    return list(page.object_list)
+
+def credit_rows(ctx,qs,p,key,path,now,since):
+    items=qs.values('id','numero_credito','grupo','estado','capital_pendiente','saldo_pendiente').order_by(
+        {'id':'id','reciente':'-id','numero':'numero_credito'}[p.get('orden_c','id')],'id')
+    rows=data_page(ctx,items,p,key,path)
+    projection.enrich(rows,qs,group=False,today=now.astimezone(ZONA).date(),since=since,cutoff=now)
+    for r in rows:
+        r['estado_label']=Credito.EstadoCredito(r['estado']).label if r['estado'] in Credito.EstadoCredito.values else 'Sin clasificar'
+        r['url']=url(BASE+f"empresas/{r['grupo'] or 0}/creditos/{r['id']}/",
+            {k:v for k,v in p.items() if k not in ('tab','pagina','de')})
+    return rows
+
+def ledger_rows(ctx,qs,p,path,now,since):
+    m=resumen(qs,now.astimezone(ZONA).date(),since,now)
+    ctx['metrics']=m['indicadores']
+    ctx['cohorts']=m['puente_registros']
+    ctx['residual']=m['indicadores']['descuadre_componentes']
+
+def trace_actas(credit,actor):
+    # An acta's free balance belongs to the transfer, not to each linked credit.
+    payments=HistorialPago.objects.filter(credito=credit)
+    q=Q(pk__in=payments.exclude(acta_tesoreria=None).values('acta_tesoreria_id')) | Q(pago_previo__credito=credit)
+    q |= Q(tipo='CANCELACION',seleccion__credito=credit.pk)
+    from django.db.models import Exists,OuterRef
+    # Correlate additional previous payments by explicit numeric ID, never by amount/date.
+    # The additional payment IDs live in the structured acta, not in free text.
+    from django.db.models import Func,JSONField
+    witnessed=payments.annotate(extra=Func(F('pk'),function='jsonb_build_array',output_field=JSONField()))
+    # Use the acta's structured selection; no document paths or references are returned.
+    witnessed=witnessed.filter(extra__contained_by=OuterRef('seleccion__adicionales'))
+    return Acta.objects.filter(empresa_id=credit.grupo,actor=actor).filter(q|Exists(witnessed)).order_by('-pk')
+
+@transaction.non_atomic_requests
+@private
+@vary_on_headers('HX-Request','HX-History-Restore-Request')
+def workspace(request,kind,grupo=None,credito=None,cuota=None):
+    now=timezone.now()
+    today=now.astimezone(ZONA).date()
+    partial=request.headers.get('HX-Request')=='true' and request.headers.get('HX-History-Restore-Request')!='true'
+    ctx=dict(base=ASSETS,console_base=BASE,home=BASE,directory=BASE+'empresas/',catalog=BASE+'catalogo/',
+             portfolio=BASE+'cartera/',level=kind,title={'empresas':'Empresas','cartera':'Cartera'}.get(kind,'Expediente financiero'),
+             products=[*Credito.LineaCredito.choices,('PRESTADORES','Prestadores')],states=Credito.EstadoCredito.choices)
+    def response(status=200):
+        return render(request,'cartera_v2/workspace.html' if partial else 'cartera_v2/layout.html',ctx,status=status)
+    try:p,cut,since=clean(request.GET,today)
+    except (ValueError,OverflowError):
+        ctx['error']='Revisa los filtros, las fechas y la página solicitada.';return response(400)
+    if cut!=today:
+        ctx['error']='Sin instantánea de cartera para el corte histórico. Consulta los flujos en el resumen.';return response(422)
+    if (grupo is not None and grupo>2**63-1 or credito is not None and credito>2**63-1 or cuota is not None and cuota>2**63-1):
+        raise Http404
+    period={k:p[k] for k in PERIOD if k in p}
+    origin=p.get('origen','cartera' if kind=='cartera' else 'empresas')
+    p['origen']=origin
+    baseline={k:v for k,v in p.items() if k not in ('tab','pagina','de')}
+    folder=BASE+f'empresas/{grupo}/' if grupo is not None else ctx['directory']
+    file=folder+f'creditos/{credito}/' if credito else None
+    tab=p.get('tab','creditos' if kind=='empresa' else 'resumen')
+    if kind=='plan':tab='cuotas'
+    if kind in ('aplicaciones','sin_cuota'):tab='pagos'
+    if ('tab' in p and (kind=='empresa' and tab not in COMPANY or kind=='credito' and tab not in FILE
+                        or kind not in ('empresa','credito','plan','aplicaciones','sin_cuota'))):
+        ctx['error']='Sección no disponible.';return response(400)
+    ctx.update(filters=p,cut=cut,since=since,origin=origin,tab=tab,home=url(BASE,period),
+               directory=url(BASE+'empresas/',{**period,**{k:p[k] for k in DKEYS if k in p}}),
+               portfolio=url(BASE+'cartera/',{**period,**{k:p[k] for k in PKEYS if k in p}}),
+               catalog=url(BASE+'catalogo/',period))
+    ctx['crumbs']=[('Resumen',ctx['home'])]
+    try:
+        with cierre_solo_lectura():
+            ctx['ops']=operations(request.user)[0]
+            qs=universo(p.get('producto'))
+            pays=request.user.has_perm('usuarios.view_perfilpagador')
+            if kind=='empresas':
+                ctx['crumbs'].append(('Empresas',ctx['directory']))
+                rows=data_page(ctx,projection.directory(qs,p.get('q',''),p.get('convenio'),p.get('orden','nombre')),p,'pe',request.path)
+                projection.enrich(rows,qs,group=True,today=today,since=since,cutoff=now,payers=pays)
+                for r in rows:r['url']=url(BASE+f"empresas/{r['grupo'] or 0}/",{**baseline,'origen':'empresas'})
+                ctx['rows']=rows
+            elif kind=='cartera':
+                ctx['crumbs'].append(('Cartera',ctx['portfolio']))
+                if 'empresa' in p:qs=qs.filter(grupo=int(p['empresa']) or None)
+                if 'estado' in p:qs=qs.filter(estado=p['estado'])
+                if 'buscar' in p:
+                    search=Q(numero_credito__icontains=p['buscar'])
+                    if p['buscar'].isascii() and p['buscar'].isdigit() and len(p['buscar'])<19:search|=Q(pk=int(p['buscar']))
+                    qs=qs.filter(search)
+                ctx['companies']=Empresa.objects.filter(pk__in=universo(p.get('producto')).values('grupo')).order_by('nombre').values('pk','nombre')
+                ledger_rows(ctx,qs,p,request.path,now,since)
+                ctx['rows']=credit_rows(ctx,qs,p,'pc',request.path,now,since)
+            else:
+                scoped=qs.filter(grupo=grupo or None)
+                if 'empresa' in p and int(p['empresa'])!=grupo:raise Http404
+                org=get_object_or_404(Empresa,pk=grupo) if grupo else None
+                if not scoped.exists():raise Http404
+                orgname=org.nombre if org else 'Sin empresa'
+                ctx['crumbs'] += [('Cartera',ctx['portfolio'])] if origin=='cartera' else [('Empresas',ctx['directory'])]
+                ctx['crumbs'].append((orgname,url(folder,baseline)))
+                ctx['org']=org
+                if kind=='empresa':
+                    ctx['title']=orgname
+                    ctx['tabs']=[(key,label,url(folder,{**baseline,'tab':key})) for key,label in COMPANY.items() if key!='pagadores' or pays]
+                    if tab=='pagadores' and not pays:
+                        from django.core.exceptions import PermissionDenied
+                        raise PermissionDenied
+                    if tab=='creditos':
+                        ctx['rows']=credit_rows(ctx,scoped,p,'pp',request.path,now,since)
+                    elif tab in ('indicadores','recaudos'):
+                        ledger_rows(ctx,scoped,p,request.path,now,since)
+                    elif tab=='pagadores':
+                        ctx['rows']=data_page(ctx,PerfilPagador.objects.filter(empresa_id=grupo,es_pagador=True).order_by('pk').values(
+                            'pk','nivel_aprobacion_libranza','usuario__is_active'),p,'pagina',request.path)
+                    elif tab=='pendientes':
+                        from gestion_creditos.services.dashboard_metrics import ESTADOS_CARTERA
+                        ctx['rows']=data_page(ctx,CuotaAmortizacion.objects.filter(credito__in=scoped.filter(estado__in=ESTADOS_CARTERA),
+                            pagada=False).annotate(res=RESIDUO).filter(res__gt=0).order_by('fecha_vencimiento','pk').values(
+                            'pk','credito_id','fecha_vencimiento','numero_cuota','res'),p,'pagina',request.path)
+                    if org and es_operador(request.user):
+                        ctx['grouped']=reverse('gestion:v2t-grupo',args=[grupo])
+                else:
+                    c=get_object_or_404(scoped.select_related('detalle_libranza','detalle_adelanto_nomina__vinculo_laboral'),pk=credito)
+                    exigir_acceso_credito(request.user,c)
+                    ctx.update(title=c.numero_credito,credit=c,company=orgname)
+                    ctx['crumbs'].append((c.numero_credito,url(file,baseline)))
+                    ctx['tabs']=[(key,label,url(file,{**baseline,'tab':key})) for key,label in FILE.items()]
+                    ctx['plan_url']=url(file,{**baseline,'tab':'cuotas'})
+                    ctx['pay_url']=url(file,{**baseline,'tab':'pagos'})
+                    ctx['management']=reverse('gestion:v2t-pago' if request.user.has_perm('gestion_creditos.add_historialpago') else 'gestion:credito_detalle',args=[c.pk])
+                    if kind in ('aplicaciones','sin_cuota'):
+                        if cuota is not None:get_object_or_404(c.tabla_amortizacion,pk=cuota)
+                        ctx['title']='Aplicaciones sin cuota' if cuota is None else f'Aplicaciones · cuota #{cuota}'
+                        ctx['crumbs'] += [('Plan y cuotas',ctx['plan_url']),(ctx['title'],request.path)]
+                        ctx['entries']=data_page(ctx,periodo(c.detalles_contables_pago.filter(cuota_id=cuota),'fecha_aplicacion',since,now).order_by('pk'),p,'pagina',request.path)
+                    elif tab=='cuotas':
+                        ctx['rows']=data_page(ctx,c.tabla_amortizacion.order_by('numero_cuota','pk').values('id','numero_cuota','fecha_vencimiento','valor_cuota','capital_a_pagar','interes_a_pagar','monto_pagado','pagada','extincion_anticipada_id'),p,'pq',request.path)
+                        for row in ctx['rows']:row['url']=url(file+f"cuotas/{row['id']}/aplicaciones/",baseline)
+                    elif tab=='pagos':
+                        ctx['rows']=data_page(ctx,periodo(HistorialPago.objects.filter(credito=c),'fecha_pago',since,now).order_by('-pk'),p,'pagina',request.path)
+                        entries=periodo(c.detalles_contables_pago.all(),'fecha_aplicacion',since,now).order_by('-pk')
+                        ctx['entry_page']=Paginator(entries,SIZE).page(int(p.get('pa',1)))
+                        ep=ctx['entry_page'];ctx['entries']=list(ep)
+                        ctx['older']=url(file,{**p,'pa':ep.next_page_number()}) if ep.has_next() else None
+                        ctx['newer']=url(file,{**p,'pa':ep.previous_page_number()}) if ep.has_previous() else None
+                    elif tab=='documentos':
+                        ctx['rows']=data_page(ctx,HistorialPago.objects.filter(credito=c).exclude(comprobante='').exclude(comprobante=None).order_by('-pk').values('pk'),p,'pagina',request.path)
+                        if request.user.has_perm('gestion_creditos.view_identity_documents'):
+                            ctx['docs']=reverse('gestion:credito_documentacion',args=[c.pk])
+                    elif tab=='historial':
+                        ctx['rows']=data_page(ctx,HistorialEstado.objects.filter(credito=c).order_by('-fecha','-pk').values('pk','fecha','estado_anterior','estado_nuevo'),p,'pagina',request.path)
+                    else:
+                        ctx['bridge']=puente(c,today)
+                        if tab=='conciliacion':
+                            ctx['changes']=ReestructuracionCredito.objects.filter(credito=c).order_by('-pk').values('pk','tipo_abono','monto_abonado','fecha_reestructuracion')
+                            if es_operador(request.user):
+                                ctx['acts']=list(trace_actas(c,request.user).values('id','tipo','aplicado_en','fecha_valor','recibido','resumen'))
+                                for a in ctx['acts']:
+                                    a['libre']=a['resumen'].get('libre' if a['tipo']=='AGRUPADO' else 'diferencia')
+                                if org and c.linea=='LIBRANZA' and c.detalle_libranza and not c.detalle_libranza.es_prestador_servicios:
+                                    ctx['grouped']=reverse('gestion:v2t-grupo',args=[grupo])
+                                    if c.estado in ('ACTIVO','EN_MORA'):ctx['cancel']=reverse('gestion:v2t-cancelar',args=[c.pk])
+            return response()
+    except EmptyPage:
+        ctx['error']='Página fuera del intervalo disponible.';return response(404)

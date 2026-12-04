@@ -582,3 +582,6 @@ PRESTADORES_EVALUACION_LEASE_SECONDS = 900
 if DJANGO_CELERY_BEAT_AVAILABLE:
     CELERY_BEAT_SCHEDULER = 'django_celery_beat.schedulers:DatabaseScheduler'
 
+# The separately authorized administrative console is read-only and off by default.
+ADMIN_CONSOLA_V2 = os.environ.get('APROBADO_ADMIN_CONSOLA_V2', '') == '1'
+

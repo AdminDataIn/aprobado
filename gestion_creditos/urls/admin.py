@@ -4,16 +4,31 @@ Prefijo: /gestion/
 
 Rol: Staff members que aprueban/rechazan créditos
 """
-from django.urls import path
+from django.urls import include, path
+from django.conf import settings
 from django.views.generic import RedirectView
 from .. import views
 from ..views import reporte_sme
 from ..views import tesoreria
+from ..views.indicadores_v1 import indicadores
 from sme_operaciones import views as operaciones_sme
 
 app_name = 'gestion'
 
-urlpatterns = [
+v2_patterns = [
+    path('v2/', include('gestion_creditos.urls.consola_v2')),
+    path('api/v1/indicadores/', indicadores, name='indicadores_resumen'),
+    path('api/v1/indicadores/catalogo/', indicadores, {'nivel':'catalogo'}, name='indicadores_catalogo'),
+    path('api/v1/indicadores/empresas/', indicadores, {'nivel':'empresas'}, name='indicadores_empresas'),
+    path('api/v1/indicadores/empresas/<int:grupo>/', indicadores, {'nivel':'creditos'}, name='indicadores_creditos'),
+    path('api/v1/indicadores/empresas/<int:grupo>/resumen/', indicadores, {'nivel':'resumen_empresa'}, name='indicadores_resumen_empresa'),
+    path('api/v1/indicadores/empresas/<int:grupo>/creditos/<int:credito>/', indicadores, {'nivel':'credito'}, name='indicadores_credito'),
+    path('api/v1/indicadores/empresas/<int:grupo>/creditos/<int:credito>/cuotas/', indicadores, {'nivel':'cuotas'}, name='indicadores_cuotas'),
+    path('api/v1/indicadores/empresas/<int:grupo>/creditos/<int:credito>/sin-cuota/', indicadores, {'nivel':'sin_cuota'}, name='indicadores_sin_cuota'),
+    path('api/v1/indicadores/empresas/<int:grupo>/creditos/<int:credito>/cuotas/<int:cuota>/aplicaciones/', indicadores, {'nivel':'aplicaciones'}, name='indicadores_aplicaciones'),
+] if getattr(settings, 'ADMIN_CONSOLA_V2', False) else []
+
+urlpatterns = v2_patterns + [
     path('tesoreria/recaudo-agrupado/',tesoreria.empresas_agrupado,name='tesoreria_empresas'),
     path('tesoreria/actas/<int:pk>/soporte/',tesoreria.soporte,name='tesoreria_soporte'),
     path('empresa/<int:empresa_id>/recaudo-agrupado/',tesoreria.agrupado,name='tesoreria_agrupado'),

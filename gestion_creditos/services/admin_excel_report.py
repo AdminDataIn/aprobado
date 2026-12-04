@@ -442,6 +442,19 @@ def _write_pagos(workbook, queryset):
     _write_table(workbook.create_sheet('Pagos'), headers, rows)
 
 
+def recaudo_por_credito(detalles):
+    return detalles.values(
+        'credito__numero_credito',
+        'credito__linea',
+    ).annotate(
+        total=Coalesce(Sum('monto_total_aplicado'), _money_zero()),
+        capital=Coalesce(Sum('capital_principal_aplicado'), _money_zero()),
+        interes=Coalesce(Sum('interes_aplicado'), _money_zero()),
+        comision=Coalesce(Sum('comision_aplicada'), _money_zero()),
+        iva=Coalesce(Sum('iva_aplicado'), _money_zero()),
+    ).order_by('credito__numero_credito')
+
+
 def _write_secondary_sheets(workbook, base_creditos, detalles):
     cartera = base_creditos.filter(estado__in=ESTADOS_CARTERA)
     por_linea = cartera.values('linea').annotate(
@@ -485,16 +498,7 @@ def _write_secondary_sheets(workbook, base_creditos, detalles):
         currency_headers={'Saldo total actual'},
     )
 
-    por_credito = detalles.values(
-        'credito__numero_credito',
-        'credito__linea',
-    ).annotate(
-        total=Coalesce(Sum('monto_total_aplicado'), _money_zero()),
-        capital=Coalesce(Sum('capital_principal_aplicado'), _money_zero()),
-        interes=Coalesce(Sum('interes_aplicado'), _money_zero()),
-        comision=Coalesce(Sum('comision_aplicada'), _money_zero()),
-        iva=Coalesce(Sum('iva_aplicado'), _money_zero()),
-    ).order_by('credito__numero_credito')
+    por_credito = recaudo_por_credito(detalles)
     _write_table(
         workbook.create_sheet('Recaudo contable'),
         [

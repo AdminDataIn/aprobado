@@ -1,0 +1,15 @@
+{% load static %}<!doctype html>
+<html lang="es-CO"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Consola financiera · Aprobado</title><link rel="stylesheet" href="{{ base }}assets/design.css">
+<meta name="htmx-config" content='{"selfRequestsOnly":true,"allowEval":false,"historyCacheSize":0}'>
+{% block extra_head %}{% endblock %}</head><body>
+<a class="skip" href="#principal">Saltar al contenido</a>
+<aside id="rail" aria-label="Barra lateral"><div class="brand"><img src="{% static 'images/logo.png' %}" alt="Aprobado"><button id="close-nav" aria-label="Cerrar navegación">×</button></div>
+<div class="workspace"><span class="monogram"><svg><use href="{{ base }}assets/icons.svg#bank"/></svg></span><span><b>Consola financiera</b><small>Administración</small></span></div>
+{% block rail %}{% endblock %}
+<div class="railfoot"><a href="/gestion/"><svg><use href="{{ base }}assets/icons.svg#external"/></svg>Consola original</a><div class="user"><span>OP</span><div><b>{{ request.user.get_username }}</b><small>Operador administrativo</small></div></div></div></aside>
+<div id="veil" hidden></div><div id="canvas"><header class="top"><div><button id="drawer" aria-expanded="false" aria-controls="rail" aria-label="Abrir navegación"><svg><use href="{{ base }}assets/icons.svg#menu"/></svg></button>{% block collapse_control %}<svg class="desktop"><use href="{{ base }}assets/icons.svg#sidebar"/></svg>{% endblock %}<span class="split"></span>Consola <span aria-hidden="true">/</span> <b id="crumb">{% firstof title "Resumen" %}</b></div>{% block account %}{% endblock %}<span class="stage"><i></i> CONSOLA V2</span></header>
+<main id="principal" tabindex="-1">{% block content %}{% endblock %}</main>
+{% block footer %}{% endblock %}</div>
+{% block scripts %}{% endblock %}
+</body></html>

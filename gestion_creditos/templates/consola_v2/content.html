@@ -1,0 +1,18 @@
+{% load consola_lab %}
+<div id="view" data-level="{{ level }}" data-portfolio="{{ portfolio }}" data-home="{{ home }}" data-directory="{{ directory }}" data-catalog="{{ catalog }}" hx-indicator=".pending" hx-boost="true" hx-target="#principal" hx-swap="innerHTML" hx-push-url="true" hx-history="false">
+<div class="trail" aria-label="Ruta de navegación">{% for name,url in crumbs %}{% if not forloop.last %}<a href="{{ url }}">{{ name }}</a><span aria-hidden="true">/</span>{% else %}<b aria-current="page">{{ name }}</b>{% endif %}{% endfor %}</div>
+<header class="pagehead"><div><span class="eyebrow"><i></i> CONTROL FINANCIERO</span><h1>{{ title }}</h1><p>{% if data.corte %}Corte: {{ data.corte }} · Bogotá · {% endif %}{% if observed_local %}Observado {{ observed_local|date:"H:i" }}{% else %}Consulta administrativa{% endif %}</p></div>
+{% if level == 'resumen' %}<a hx-boost="false" class="btn head-report" href="{% url 'gestion:v2r-section' 'financieros' %}?{{ report_params }}">Revisar y exportar</a>{% endif %}
+{% if level == 'resumen' or level == 'catalogo' or level == 'empresas' %}
+<details class="filterbox"><summary class="btn">Filtros</summary><form method="get" class="filters" action="{{ request.path }}">
+<label>Producto<select name="producto"><option value="">Todos</option>{% for v,l in products %}<option value="{{ v }}" {% if filters.producto == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></label>
+<label>Flujos desde<input type="date" name="desde" value="{{ filters.desde }}"></label><label>Corte<input type="date" name="corte" value="{{ filters.corte }}"></label>
+{% if term %}<input type="hidden" name="q" value="{{ term }}">{% endif %}<button class="primary">Aplicar filtros</button><a href="{{ request.path }}">Limpiar</a></form></details>{% endif %}</header>
+<div class="scope"><span><i class="bluedot"></i>{{ filters.producto|default:'Todos los productos' }}</span><span>Flujos: {{ filters.desde|default:'inicio del registro' }} → {{ data.corte|default:'corte solicitado' }}</span><button type="button" class="basis" data-open-basis>Alcance del corte</button></div><dialog id="basis" aria-labelledby="basis-title"><h2 id="basis-title">Alcance de las cifras</h2><p>Los saldos describen la observación actual. Las aplicaciones usan su fecha contable; la fecha valor bancaria solo se acredita mediante soporte. Un dato desconocido no equivale a cero.</p><form method="dialog" hx-boost="false"><button class="primary">Cerrar</button></form></dialog>
+<p class="htmx-indicator pending" role="status">Consultando…</p>
+<div class="network-error" role="alert" hidden>No se pudo actualizar la consulta. <a href="{{ request.get_full_path }}" hx-boost="false">Volver a cargar</a></div>
+{% if error %}<section class="panel empty" role="alert"><h2>Consulta no disponible</h2><p>{{ error }}</p><a href="{{ console_base }}">Restablecer consulta</a></section>
+{% elif level == 'resumen' %}{% include 'consola_v2/summary.html' %}
+{% elif level == 'catalogo' %}{% include 'consola_v2/catalog.html' %}
+{% endif %}
+</div>

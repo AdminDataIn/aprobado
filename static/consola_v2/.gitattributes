@@ -1,0 +1,5 @@
+r1/assets/*.js text eol=lf
+r1/assets/*.css text eol=lf
+r1/assets/*.svg text eol=lf
+r1/assets/*.txt text eol=lf
+r1/assets/*.woff2 binary

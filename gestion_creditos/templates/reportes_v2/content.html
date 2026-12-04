@@ -1,0 +1,25 @@
+<div id="reports" hx-history="false">
+<div id="view" data-section="reportes" data-home="{{ home }}" data-directory="{{ directory }}" data-catalog="{{ catalog }}" data-portfolio="{{ portfolio|default:'/gestion/v2/cartera/' }}">
+<div class="trail"><a href="{{ home }}">Consola</a> / Reportes y control</div>
+<header class="pagehead"><div><span class="eyebrow"><i></i> CONTROL FINANCIERO</span><h1>{{ title }}</h1></div><span class="badge">Administrativo</span></header>
+<div class="network-error notice" role="alert" hidden>No se pudo actualizar. <a href="{{ request.get_full_path }}">Reintentar consulta</a></div>
+<nav class="r-tabs" aria-label="Secciones de reportes" hx-boost="true" hx-target="#reports" hx-swap="outerHTML" hx-push-url="true" hx-indicator=".pending">{% for k,label,path in tabs %}<a href="{{ path }}" {% if k == report_section %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+<span class="pending" role="status">Consultando…</span>
+{% if error %}<div class="notice" role="alert">{{ error }} <a href="{{ refresh }}">Volver a consultar</a></div>
+{% elif report_section == 'centrales' %}{% include 'reportes_v2/sme.html' %}
+{% else %}
+<nav class="r-sub" aria-label="Informes disponibles" hx-boost="true" hx-target="#reports" hx-swap="outerHTML" hx-push-url="true">{% for k,label,path in menu %}<a href="{{ path }}" {% if key == k %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+<form method="get" action="{{ report_path }}" class="r-filter"><input type="hidden" name="informe" value="{{ key }}">
+{% if key == 'pagos' %}<label>Conciliación<select name="cohorte"><option value="">Todas</option><option value="igual" {% if cohort == 'igual' %}selected{% endif %}>Coincidente</option><option value="distinto" {% if cohort == 'distinto' %}selected{% endif %}>Diferencia</option><option value="sin_detalle" {% if cohort == 'sin_detalle' %}selected{% endif %}>Sin detalle</option></select></label>{% endif %}
+<label>Producto<select name="producto"><option value="">Todos los productos</option>{% for k,v in products.items %}<option value="{{ k }}" {% if filters.producto == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
+<label>Flujos desde<input type="date" name="desde" value="{{ filters.desde }}"></label><label>Corte Bogotá<input required type="date" name="corte" value="{{ filters.corte }}"></label>
+{% include 'reportes_v2/buscar.html' with key='empresa' label='Empresa' chosen=filters.empresa name=firm_name %}{% include 'reportes_v2/buscar.html' with key='credito' label='Crédito' chosen=filters.credito name=loan_name %}
+<button class="primary">Consultar</button><a href="{{ report_path }}?informe={{ key }}">Limpiar</a></form>
+<section class="r-panel"><div class="r-tools"><div><h2>{{ name }}</h2><span class="r-meta">Corte {{ filters.corte }} · {{ page.paginator.count }} filas</span></div><a class="r-download" href="{{ export }}" download>Descargar Excel administrativo</a></div>
+<p class="r-note">{{ table.note }}</p>
+{% if table.chart and table.chart.labels %}<div class="r-chart"><canvas id="composition" aria-label="{% if key == 'flujos' %}Evolución mensual del recaudo{% elif key == 'empresas' %}Mayores saldos informados por empresa{% elif key == 'vencimientos' or key == 'decisiones' %}{{ name }}: desglose en la tabla{% else %}Composición del recaudo aplicado{% endif %}" role="img"></canvas></div>{{ table.chart|json_script:'composition-data' }}{% endif %}
+<div class="r-table" role="region" aria-label="{{ name }}" tabindex="0"><table><thead><tr>{% for h in table.columns %}<th scope="col">{{ h }}</th>{% endfor %}</tr></thead><tbody>
+{% for row,detail in rows %}<tr>{% for v in row %}<td>{% if forloop.first and detail %}<a href="{{ detail }}">{{ v }}</a>{% else %}{{ v|default_if_none:'Sin dato' }}{% endif %}</td>{% endfor %}</tr>{% empty %}<tr><td colspan="{{ table.columns|length }}">Sin registros para esta selección.</td></tr>{% endfor %}</tbody></table></div>
+<nav class="r-pages" aria-label="Páginas de resultados"><span class="r-meta">Página {{ page.number }} de {{ page.paginator.num_pages }}</span><div>{% if prev %}<a href="{{ prev }}">Anterior</a>{% endif %} {% if nxt %}<a href="{{ nxt }}">Siguiente</a>{% endif %}</div></nav></section>
+<nav class="r-sub" aria-label="Detalle operativo"><a href="{{ directory }}">Empresas</a><a href="{{ portfolio }}">Cartera</a><a href="{{ catalog }}">Catálogo</a>{% if origin %}<a href="{{ origin }}">Originación</a>{% endif %}<a href="{% url 'gestion:v2t-resumen' %}">Tesorería actual</a></nav>
+{% endif %}</div></div>

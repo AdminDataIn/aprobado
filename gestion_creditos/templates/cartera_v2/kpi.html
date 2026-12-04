@@ -1,0 +1,1 @@
+{% load consola_lab %}<article class="kpi"><div class="klabel">{{ label }}</div><strong>{{ metric.valor|cop }}</strong><div class="subline">Cobertura: {{ metric.con_fuente|default_if_none:'—' }} / {{ metric.universo|default_if_none:'—' }}</div></article>

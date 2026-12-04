@@ -95,7 +95,7 @@ def admin_previsualizar_comprobante_pago_breb_view(request, pago_id):
 
 @login_required
 @permission_required('gestion_creditos.review_pagobreb', raise_exception=True)
-def admin_pagos_breb_view(request):
+def admin_pagos_breb_view(request, *, present=render, report_id=None):
     if not usuario_puede_revisar_pago_breb(usuario=request.user, pago_breb=None):
         raise PermissionDenied('La bandeja BRE-B es exclusiva del equipo interno autorizado.')
 
@@ -146,6 +146,9 @@ def admin_pagos_breb_view(request):
             | Q(usuario__last_name__icontains=reportado_por)
         )
 
+    if report_id is not None:
+        queryset = queryset.filter(pk=report_id)
+        get_object_or_404(queryset, pk=report_id)
     page_obj = Paginator(queryset, 10).get_page(request.GET.get('page'))
     revisables = [
         p for p in page_obj if p.estado == PagoBREB.Estado.PENDIENTE_VERIFICACION
@@ -168,7 +171,7 @@ def admin_pagos_breb_view(request):
     query_params = request.GET.copy()
     query_params.pop('page', None)
     empresas = Empresa.objects.filter(pagos_breb__isnull=False).distinct().order_by('nombre')
-    return render(request, 'gestion_creditos/admin_pagos_breb.html', {
+    return present(request, 'gestion_creditos/admin_pagos_breb.html', {
         'pagos_breb': page_obj,
         'estados_breb': PagoBREB.Estado.choices,
         'estado_actual': estado,
