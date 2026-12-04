@@ -30,3 +30,34 @@ El manifiesto vigente es `frontend-consola/manifest.json`; se conservan los seis
 3. Verificar el nuevo proceso web fuera del upstream antes de conmutar, siguiendo 07C. Drenar los procesos anteriores y confirmar que no quedan escritores antiguos. Verificar Django, lectura autenticada, ausencia de rutas de decisión y POST V2 rechazados. Sin operaciones financieras reales de prueba.
 4. Solo bajo autorización independiente, habilitar el segundo flag, renovar todos los procesos web y comprobar su entorno efectivo. Conciliar operaciones en vuelo y actas antes de alternar operadores entre interfaces. Mantener las protecciones del Core, los 14 triggers y los gates de los productos.
 5. Ante incidencia, impedir nuevos POST V2 desactivando operaciones en todos los procesos, drenar peticiones admitidas y reconciliar referencia, acta, pago y asientos antes de cualquier reintento. Conservar consulta y procedimientos clásicos seguros. Si el fallo afecta también al escritor central, aplicar el protocolo institucional de contención selectiva. No revertir asientos, purgar tareas ni volver a código vulnerable.
+
+## Salvedad clásica: segregación del abono del titular
+
+Base `d57ae5e5`. Las dos rutas de `usuarios/urls_emprendimiento.py` resolvían el crédito
+por ID y titular, no por línea. El Core genérico no establece el producto del canal.
+Se contrastó ese selector con créditos sintéticos en PostgreSQL: admitía tanto Libranza
+como Prestadores del mismo titular. No se ejecutó el escritor vulnerable ni se atribuye
+una operación histórica al defecto.
+
+Análisis y confirmación ahora exigen Emprendimiento y titular; no hay excepción para
+staff, pagador ni operador BRE-B. La revisión en sesión caduca a los 15 minutos y
+vincula titular, crédito, línea, modalidad, importe y referencia. Antes de aplicar
+se relee y bloquea el crédito dentro de la misma transacción. El formulario anterior
+al recambio deberá repetir el análisis si aún no inició el pago. Un intento ya
+admitido se concilia por referencia, importe e ID de transacción: no volver a enviarlo.
+
+El botón público de capital continúa por Wompi. En ese canal, una revisión no es
+un recaudo: el resultado debe corresponder al intento del titular. La confirmación
+clásica directa, distinta del botón, conserva para Emprendimiento su comportamiento
+previo de registro por el Core; la revisión por sí sola no acredita un ingreso
+bancario. No se habilita esa vía para otros productos ni se presenta como operación V2.
+
+**Una sola ventana posterior, con dos puntos de decisión.** Ejecutar los pasos 1–3
+anteriores con el SHA final autorizado, flags 1/0 y las seis huellas r1. Comprobar
+que no quedan procesos web anteriores, que la consola clásica responde y que los
+14 triggers siguen habilitados. Revalidar en lectura la cuenta Aprobado ID 1 y sus
+permisos efectivos por operación; sin concesiones, sin autoaprobación en originación,
+sin sustituir decisiones del pagador. Solo entonces, y con autorización expresa
+para habilitar, ejecutar el paso 4. Si falla algún control, permanecer en 1/0.
+Para desactivar únicamente escrituras V2, ejecutar el paso 5 sin retirar este
+correctivo. No probar rechazos financieros con POST en producción.

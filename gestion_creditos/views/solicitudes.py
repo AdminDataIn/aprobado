@@ -1,3 +1,6 @@
+from uuid import uuid4
+
+from django.core import signing
 from .common import *
 from .common import _rate_limit_simple
 from usuarios.product_flow import solicitante_credito_required
@@ -643,6 +646,7 @@ def iniciar_pago_wompi_emprendimiento_view(request, credito_id):
     )
 
     tipo_pago = (request.GET.get('tipo') or 'CUOTA').upper()
+    referencia_revisada = None
     monto_param = request.GET.get('monto')
     monto = None
 
@@ -658,7 +662,10 @@ def iniciar_pago_wompi_emprendimiento_view(request, credito_id):
     if tipo_pago == 'TOTAL':
         monto = total_pagar
     elif tipo_pago == 'CAPITAL':
-        if monto is None or monto <= 0 or monto > credito.capital_pendiente:
+        referencia_revisada = _referencia_revisada(request, credito, 'CAPITAL', monto)
+        if not referencia_revisada:
+            return _revision_requerida()
+        if monto <= 0 or monto > credito.capital_pendiente:
             messages.error(request, "El monto del abono a capital no es válido.")
             return redirect('emprendimiento:mi_credito_detalle', credito_id=credito.id)
     elif tipo_pago == 'NORMAL':
@@ -676,7 +683,9 @@ def iniciar_pago_wompi_emprendimiento_view(request, credito_id):
         return redirect('emprendimiento:mi_credito')
 
     referencia_pago = f"ABONO-{credito.id}-{timezone.now().strftime('%Y%m%d%H%M%S')}"
-    if tipo_pago == 'CUOTA':
+    if tipo_pago == 'CAPITAL':
+        referencia_pago = referencia_revisada
+    elif tipo_pago == 'CUOTA':
         cuota_pendiente = credito.tabla_amortizacion.filter(pagada=False).order_by('numero_cuota').first()
         if not cuota_pendiente:
             messages.error(request, "Este credito no tiene cuotas pendientes por pagar.")
@@ -758,6 +767,12 @@ def procesar_pago_wompi_emprendimiento_view(request):
             usuario=request.user
         )
         monto_decimal = Decimal(amount_in_cents) / 100
+        if _es_referencia_capital(reference) and tipo_pago != 'CAPITAL':
+            return _revision_requerida()
+        if tipo_pago == 'CAPITAL' and (
+                hasattr(request.user, 'perfil_pagador')
+                or reference != _referencia_revisada(request, credito, 'CAPITAL', monto_decimal)):
+            return _revision_requerida()
         client_ip = (request.META.get('HTTP_X_FORWARDED_FOR') or '').split(',')[0].strip() or request.META.get('REMOTE_ADDR')
         user_label = request.user.username if request.user.is_authenticated else 'anonymous'
         user_agent = (request.META.get('HTTP_USER_AGENT') or '')[:255]
@@ -949,14 +964,7 @@ def procesar_pago_wompi_emprendimiento_view(request):
         status = transaction_status
         if status == 'APPROVED':
             if tipo_pago == 'CAPITAL':
-                if not HistorialPago.objects.filter(referencia_pago=reference).exists():
-                    credit_services.aplicar_abono_credito(
-                        credito=credito,
-                        monto_abono=monto_decimal,
-                        tipo_abono='CAPITAL',
-                        usuario=request.user,
-                        referencia_pago=reference
-                    )
+                _aplicar_capital_wompi(request, credito.pk, reference, transaction_data)
                 messages.success(request, f'Abono a capital de ${monto_decimal:,.2f} aplicado exitosamente.')
             else:
                 pago, created = credit_services.registrar_pago_credito(
@@ -1018,6 +1026,14 @@ def pago_wompi_emprendimiento_callback_view(request):
         transaction_data = transaction.get('data', {})
         status = transaction_data.get('status')
 
+        capital_en_sesion = request.session.get('wompi_tipo_pago_empr') == 'CAPITAL'
+        if capital_en_sesion or _es_referencia_capital(transaction_data.get('reference')):
+            if (not capital_en_sesion or not request.session.get('wompi_credito_id_empr')
+                    or transaction_id != request.session.get('wompi_transaction_id_empr')
+                    or transaction_data.get('id') != transaction_id
+                    or transaction_data.get('reference') != request.session.get('wompi_reference_empr')):
+                return _revision_requerida()
+
         if transaction_id:
             WompiIntent.objects.filter(wompi_transaction_id=transaction_id).update(
                 status=_map_wompi_status_to_intent(status)
@@ -1066,14 +1082,7 @@ def pago_wompi_emprendimiento_callback_view(request):
         if status == 'APPROVED':
             monto_decimal = Decimal(transaction_data.get('amount_in_cents', 0)) / 100
             if tipo_pago == 'CAPITAL':
-                if reference and not HistorialPago.objects.filter(referencia_pago=reference).exists():
-                    credit_services.aplicar_abono_credito(
-                        credito=credito,
-                        monto_abono=monto_decimal,
-                        tipo_abono='CAPITAL',
-                        usuario=request.user,
-                        referencia_pago=reference
-                    )
+                _aplicar_capital_wompi(request, credito.pk, reference, transaction_data)
                 messages.success(request, f'Abono a capital de ${monto_decimal:,.2f} aplicado exitosamente.')
             else:
                 pago, created = credit_services.registrar_pago_credito(
@@ -1160,6 +1169,53 @@ def calcular_pago_total_view(request, credito_id):
         }, status=500)
 
 
+_REVISION_ABONO = 'emprendimiento.revision_abono'
+
+
+def _es_referencia_capital(referencia):
+    return bool(referencia and referencia.startswith('ABONO-') and '-CAP-' in referencia)
+
+
+@transaction.atomic
+def _aplicar_capital_wompi(request, credito_id, referencia, entrega):
+    credito = _credito_abono_titular(request, credito_id, bloquear=True)
+    centavos = entrega.get('amount_in_cents')
+    if (not referencia or entrega.get('reference') != referencia or entrega.get('status') != 'APPROVED'
+            or not entrega.get('id') or type(centavos) is not int or centavos <= 0
+            or not WompiIntent.objects.filter(credito=credito, usuario=request.user,
+                referencia=referencia, wompi_transaction_id=entrega['id'], amount_in_cents=centavos).exists()):
+        raise ValidationError('La transacción requiere conciliación.')
+    if not HistorialPago.objects.filter(referencia_pago=referencia).exists():
+        credit_services.aplicar_abono_credito(credito=credito, monto_abono=Decimal(centavos) / 100,
+            tipo_abono='CAPITAL', usuario=request.user, referencia_pago=referencia)
+
+
+def _credito_abono_titular(request, credito_id, *, bloquear=False):
+    if hasattr(request.user, 'perfil_pagador'):
+        raise PermissionDenied
+    creditos = Credito.objects.select_for_update() if bloquear else Credito.objects.all()
+    return get_object_or_404(creditos, pk=credito_id, usuario=request.user,
+                             linea=Credito.LineaCredito.EMPRENDIMIENTO)
+
+
+def _referencia_revisada(request, credito, tipo, monto):
+    try:
+        actor, pk, linea, modalidad, importe, referencia = signing.loads(
+            request.session.get(_REVISION_ABONO, ''), salt=_REVISION_ABONO, max_age=900)
+    except signing.BadSignature:
+        return None
+    if ((actor, pk, linea, modalidad) == (request.user.pk, credito.pk, credito.linea, tipo)
+            and monto is not None and monto.is_finite() and monto == Decimal(importe)):
+        return referencia
+    return None
+
+
+def _revision_requerida():
+    return JsonResponse({'success': False, 'error': 'Vuelva a analizar este abono.'}, status=409)
+
+
+@login_required
+@require_POST
 def analizar_abono_credito_view(request, credito_id):
     """
     API endpoint que analiza un abono propuesto y devuelve información
@@ -1173,6 +1229,7 @@ def analizar_abono_credito_view(request, credito_id):
     Returns:
         JSON con análisis del abono
     """
+    credito = _credito_abono_titular(request, credito_id)
     try:
         content_type = request.headers.get('Content-Type', '')
         is_json = content_type.startswith('application/json')
@@ -1185,8 +1242,6 @@ def analizar_abono_credito_view(request, credito_id):
                     'success': False,
                     'error': 'JSON inválido.'
                 }, status=400)
-
-        credito = get_object_or_404(Credito, id=credito_id, usuario=request.user)
 
         # Validar que el crédito está activo
         if credito.estado not in [Credito.EstadoCredito.ACTIVO, Credito.EstadoCredito.EN_MORA]:
@@ -1289,6 +1344,10 @@ def analizar_abono_credito_view(request, credito_id):
             'total_intereses': float(plan_nuevo.get('total_intereses', 0))
         }
 
+        marca = 'CAP-' if tipo_abono_servicio in credit_services.TIPOS_ABONO_CAPITAL else ''
+        request.session[_REVISION_ABONO] = signing.dumps(
+            [request.user.pk, credito.pk, credito.linea, tipo_abono_servicio,
+             str(monto_abono), f'ABONO-{credito.pk}-{marca}{uuid4().hex}'], salt=_REVISION_ABONO)
         # Preparar respuesta
         return JsonResponse({
             'success': True,
@@ -1320,6 +1379,7 @@ def analizar_abono_credito_view(request, credito_id):
 
 @login_required
 @require_POST
+@transaction.atomic
 def confirmar_abono_credito_view(request, credito_id):
     """
     Confirma y aplica un abono al crédito después de que el usuario
@@ -1331,6 +1391,7 @@ def confirmar_abono_credito_view(request, credito_id):
         - monto_capital: monto (si tipo='CAPITAL')
         - confirmacion: 'true' para confirmar
     """
+    credito = _credito_abono_titular(request, credito_id, bloquear=True)
     try:
         content_type = request.headers.get('Content-Type', '')
         is_json = content_type.startswith('application/json')
@@ -1343,8 +1404,6 @@ def confirmar_abono_credito_view(request, credito_id):
                     'success': False,
                     'error': 'JSON inválido.'
                 }, status=400)
-
-        credito = get_object_or_404(Credito, id=credito_id, usuario=request.user)
 
         # Validar confirmación
         if data.get('confirmacion') != 'true':
@@ -1394,9 +1453,10 @@ def confirmar_abono_credito_view(request, credito_id):
             messages.error(request, 'Tipo de abono inválido.')
             return redirect('usuariocreditos:dashboard_emprendimiento')
 
-        # Generar referencia única
-        import uuid
-        referencia = f"ABONO-{credito.numero_credito}-{uuid.uuid4().hex[:8].upper()}"
+        referencia = _referencia_revisada(request, credito, tipo_abono_servicio, monto_abono)
+        if (not referencia or HistorialPago.objects.filter(referencia_pago=referencia).exists()
+                or WompiIntent.objects.filter(referencia=referencia).exists()):
+            return _revision_requerida()
 
         # Aplicar el abono
         pago, reestructuracion = credit_services.aplicar_abono_credito(
@@ -1457,14 +1517,15 @@ def confirmar_abono_credito_view(request, credito_id):
             })
         return redirect('usuariocreditos:dashboard_emprendimiento')
 
-    except Exception as e:
-        logger.error(f"Error al confirmar abono para crédito {credito_id}: {e}")
+    except Exception:
+        transaction.set_rollback(True)
+        logger.error("No se pudo confirmar el abono de Emprendimiento.")
         if is_json:
             return JsonResponse({
                 'success': False,
-                'error': f'Error al procesar el abono: {str(e)}'
+                'error': 'Error al procesar el abono.'
             }, status=500)
-        messages.error(request, f'Error al procesar el abono: {str(e)}')
+        messages.error(request, 'Error al procesar el abono.')
         return redirect('usuariocreditos:dashboard_emprendimiento')
 
 
