@@ -6,7 +6,7 @@ from django.contrib.auth import get_user_model
 from django.test import TransactionTestCase, override_settings
 from openpyxl import load_workbook
 
-from gestion_creditos.models import Empresa, HistorialPago
+from gestion_creditos.models import AsesorComercial, Empresa, HistorialPago
 from gestion_creditos.services.analitica_panel import calendario, capital_con_plan
 from gestion_creditos.services.indicadores_v1 import universo
 from django.utils import timezone
@@ -54,6 +54,34 @@ class PanelE2Tests(PagoBREBBaseMixin, TransactionTestCase):
         self.assertEqual(res.context['obligaciones'],old.context['obligaciones'])
         wb=load_workbook(BytesIO(self.client.get(path,{'exportar':'xlsx'}).content),read_only=True)
         self.assertEqual(list(wb.active.values)[1][0],res.context['obligaciones'][0]['numero_credito'])
+
+    def test_ejecutivo_company_and_export_are_same_universe(self):
+        asesor=AsesorComercial.objects.create(nombre='Ejecutivo de ensayo',cedula='QA-E2')
+        self.empresa.asesor_comercial=asesor
+        self.empresa.save(update_fields=['asesor_comercial'])
+        self._crear_credito('E2-A')
+        self._crear_credito('E2-B')
+        path=self.home+'cartera/obligaciones/'
+        params={'vista':'ejecutivo','asesor':asesor.pk}
+        r=self.client.get(path,params)
+        row=r.context['ejecutivos_obligaciones'][0]
+        self.assertEqual((row['grupos'],row['creditos']),(1,2))
+        company=self.client.get(path,{**params,'vista':'empresa'}).context['empresas_obligaciones'][0]
+        self.assertEqual(row['total_pendiente'],company['total_pendiente'])
+        wb=load_workbook(BytesIO(self.client.get(path,{**params,'exportar':'xlsx'}).content),read_only=True)
+        self.assertEqual(list(wb.active.values)[1][-1],row['total_pendiente'])
+
+    def test_chart_does_not_reserve_canvas_for_zero_or_missing_balances(self):
+        url=self.home+'reportes/gerenciales/'
+        r=self.client.get(url,{'informe':'empresas'})
+        self.assertNotContains(r,'id="composition"')
+        c,q=self._crear_credito('E2-SALDO-CERO')
+        c.saldo_pendiente=0
+        c.save(update_fields=['saldo_pendiente'])
+        r=self.client.get(url,{'informe':'empresas'})
+        self.assertContains(r,'Todos los saldos representados son cero.')
+        self.assertNotContains(r,'id="composition"')
+        self.assertEqual(r.context['table'].rows[0][3],0)
 
     def test_territory_and_file(self):
         self._crear_credito('E2-MAPA')

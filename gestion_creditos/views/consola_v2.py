@@ -150,8 +150,13 @@ def console(request, nivel='resumen'):
                 except Refinar as exc:
                     ctx['error'] = str(exc)
                     return respond(422)
-                if 'capital' in q and not ctx['historic']:
+                if not ctx['historic'] and ('capital' in q or (m['cartera_plan']['universo'] or 0)<=40):
                     ctx['capital_plan'] = capital_con_plan(scope, cut)
+            if series_key in ('flujos','solicitudes','colocacion'):
+                first_observed = next((r[0] for r in ctx['analysis_series']['rows'] if r[1] is not None), None)
+                ctx['analysis_series']['partial'] = [
+                    not mes_completo(month,since,cut,observed.astimezone(ZONA).date()) or
+                    (since is None and month == first_observed) for month in ctx['analysis_series']['labels']]
             ctx['chart_links'] = [(k, label, icon, '?' + urlencode({**q.dict(),'grafica':k})) for k,(label,icon) in SERIES.items()]
             ctx['capital_link'] = '?' + urlencode({**q.dict(), 'capital':'1'})
             partial_months=[not mes_completo(row[0],since,cut,observed.astimezone(ZONA).date()) for row in flows.rows]

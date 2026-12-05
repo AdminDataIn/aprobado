@@ -2,13 +2,14 @@
 from collections import Counter
 from datetime import date, timedelta
 
-from django.db.models import Count, Sum
+from django.db.models import Count, Exists, OuterRef, Sum
 from django.db.models.functions import TruncMonth
 
 from .dashboard_metrics import ESTADOS_CARTERA
-from .indicadores_v1 import puente, periodo
+from gestion_creditos.models import ReestructuracionCredito
+from .indicadores_v1 import saldo_plan_conciliable, financiado_documentado, periodo
 from .reporte_sme import ZONA, fin_exclusivo
-from .reportes_v2 import project
+from .reportes_v2 import project, Refinar
 
 SERIES = {
     'flujos': ('Recaudo mensual', 'wallet'), 'colocacion': ('Aprobado con fecha de desembolso', 'bank'),
@@ -22,6 +23,8 @@ def calendario(datos, desde, corte):
     if not datos:
         return []
     primero = desde.replace(day=1) if desde else date.fromisoformat(min(datos) + '-01')
+    if (corte.year-primero.year)*12 + corte.month-primero.month > 600:
+        raise Refinar('Acota el intervalo mensual a un máximo de 50 años.')
     filas = []
     while primero <= corte:
         mes = primero.strftime('%Y-%m')
@@ -37,8 +40,13 @@ def capital_con_plan(qs, fecha):
     total = abiertos.count()
     capital = None
     incluidos = 0
-    for c in abiertos.filter(linea='LIBRANZA', detalle_libranza__isnull=False).select_related('detalle_libranza').iterator():
-        saldo = puente(c, fecha)['saldo_financiado_conciliado_con_plan']
+    candidatos = abiertos.filter(linea='LIBRANZA',detalle_libranza__es_prestador_servicios=False).exclude(
+        Exists(ReestructuracionCredito.objects.filter(credito_id=OuterRef('pk')))
+    ).select_related('detalle_libranza').annotate(n_plan=Count('tabla_amortizacion'),
+                                                  capital_plan=Sum('tabla_amortizacion__capital_a_pagar'))
+    for c in candidatos.iterator():
+        saldo = saldo_plan_conciliable(c,fecha,financiado=financiado_documentado(c),
+                                      capital_plan=c.capital_plan,cuotas=c.n_plan,cambios=False)
         if saldo is not None:
             capital = saldo if capital is None else capital + saldo
             incluidos += 1

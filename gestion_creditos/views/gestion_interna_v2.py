@@ -3,7 +3,7 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.http import HttpResponseBadRequest
-from django.shortcuts import render
+from django.shortcuts import render, get_object_or_404
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_protect
@@ -28,6 +28,16 @@ def panel(request, area):
         q = request.GET.get('q','').strip()[:100]
         rows = get_user_model().objects.filter(username__icontains=q).prefetch_related('groups').order_by('username','pk')
         ctx = dict(contexto('Usuarios'), q=q, page=Paginator(rows,20).get_page(request.GET.get('page')))
+        if request.GET.get('cuenta','').isdigit() and request.GET['cuenta'].isascii() and len(request.GET['cuenta'])<19:
+            subject = get_object_or_404(get_user_model(),pk=int(request.GET['cuenta']))
+            ctx['subject'] = subject
+            if request.user.has_perm('auth.view_permission') and not subject.is_superuser:
+                ctx['grants'] = sorted(subject.get_all_permissions())
+            if request.user.has_perm('admin.view_logentry'):
+                from django.contrib.admin.models import LogEntry
+                from django.contrib.contenttypes.models import ContentType
+                ctx['events'] = LogEntry.objects.filter(content_type=ContentType.objects.get_for_model(subject),
+                    object_id=str(subject.pk)).order_by('-action_time').values('action_time','action_flag','user_id')[:20]
     elif area == 'restricciones':
         exigir_gestor(request.user)
         rows = RestriccionEmpresa.objects.select_related('empresa').order_by('-inicio','-pk')
@@ -45,12 +55,15 @@ def panel(request, area):
                 return HttpResponseBadRequest('Parámetros no válidos.')
             ctx = dict(contexto('Obligaciones pendientes por gestionar'),
                        **get_admin_obligaciones_context(request, filas=MAX_ROWS if exporting else int(size),
-                                                       orden=request.GET.get('orden')))
+                                                       orden=request.GET.get('orden'), por_ejecutivo=request.GET.get('vista')=='ejecutivo'))
             ctx['asesores'] = AsesorComercial.objects.filter(activo=True).order_by('nombre').values('pk','nombre')
             if exporting:
                 if ctx['filtros_errores'] or ctx['pagina_obligaciones'].paginator.count > MAX_ROWS:
                     return HttpResponseBadRequest('Revisa los filtros o reduce la selección para exportar.')
-                if ctx['vista_obligaciones']=='empresa':
+                if ctx['vista_obligaciones']=='ejecutivo':
+                    columns=('Ejecutivo','Grupos empresariales','Créditos','Obligación del período','Recaudo','Pendiente')
+                    keys=('asesor','grupos','creditos','obligacion_periodo','recaudo_periodo','total_pendiente')
+                elif ctx['vista_obligaciones']=='empresa':
                     columns=('Empresa','Créditos','Obligación del período','Recaudo','Pendiente')
                     keys=('empresa_nombre_reporte','creditos','obligacion_periodo','recaudo_periodo','total_pendiente')
                 else:

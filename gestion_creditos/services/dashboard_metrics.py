@@ -24,7 +24,7 @@ from django.db.models.functions import Coalesce, Greatest, TruncMonth
 from django.utils import timezone
 
 from gestion_creditos.models import (
-    AsesorComercial,
+    AsesorComercial, Empresa,
     Credito,
     CuotaAmortizacion,
     DetalleContablePago,
@@ -550,7 +550,7 @@ def get_admin_dashboard_context(user, request=None):
     }
 
 
-def get_admin_obligaciones_context(request, *, filas=20, orden=None):
+def get_admin_obligaciones_context(request, *, filas=20, orden=None, por_ejecutivo=False):
     filtros = parse_admin_dashboard_filters(request)
     creditos_cartera = filtros.aplicar_dimensiones_credito(
         _base_admin_queryset().filter(estado__in=ESTADOS_CARTERA)
@@ -578,10 +578,27 @@ def get_admin_obligaciones_context(request, *, filas=20, orden=None):
         'cartera_vencida': resumen_gerencial['total_vencido'],
         'mora_maxima': resumen_gerencial['mora_maxima'],
     }
+    if por_ejecutivo:
+        vista = 'ejecutivo'
+        # La empresa tiene un solo asesor comercial. No sumar titulares entre empresas.
+        asignaciones = {pk: (aid, nombre) for pk,aid,nombre in Empresa.objects.filter(
+            pk__in=[r['empresa_id_reporte'] for r in empresas if r['empresa_id_reporte']]
+        ).values_list('pk','asesor_comercial_id','asesor_comercial__nombre')}
+        grupos = {}
+        for r in empresas:
+            aid, nombre = asignaciones.get(r['empresa_id_reporte'],(None,None))
+            g = grupos.setdefault(aid,dict(asesor_id=aid,asesor=nombre or 'Sin ejecutivo asignado',
+                grupos=0,creditos=0,obligacion_periodo=Decimal('0.00'),recaudo_periodo=Decimal('0.00'),total_pendiente=Decimal('0.00')))
+            g['grupos'] += 1
+            for campo in ('creditos','obligacion_periodo','recaudo_periodo','total_pendiente'):
+                g[campo] += r[campo]
+        ejecutivos = sorted(grupos.values(),key=lambda r:(r['asesor'],r['asesor_id'] or 0))
     if orden == 'referencia':
         filtradas = filtradas.order_by('numero_credito', 'pk')
         empresas = sorted(empresas, key=lambda x: x['empresa_nombre_reporte'] or '')
-    if vista == 'empresa':
+    if vista == 'ejecutivo':
+        pagina = Paginator(ejecutivos,filas).get_page(request.GET.get('page'))
+    elif vista == 'empresa':
         pagina = Paginator(empresas, filas).get_page(request.GET.get('page'))
     else:
         pagina = Paginator(filtradas, filas).get_page(request.GET.get('page'))
@@ -606,6 +623,7 @@ def get_admin_obligaciones_context(request, *, filas=20, orden=None):
     return {
         'pagina_obligaciones': pagina,
         'obligaciones': pagina.object_list if vista == 'detalle' else [],
+        'ejecutivos_obligaciones': pagina.object_list if vista == 'ejecutivo' else [],
         'empresas_obligaciones': pagina.object_list if vista == 'empresa' else [],
         'resumen_empresas': resumen_empresas,
         'resumen_gerencial': resumen_gerencial,

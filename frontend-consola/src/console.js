@@ -52,7 +52,8 @@ function sync(){
   document.querySelector('#crumb').textContent=title;
   const flow=view.querySelector('#flow');
   if(flow){
-    const {labels,values,unit,name,secondary=[]}=JSON.parse(view.querySelector('#flow-data').textContent);
+    const series=JSON.parse(view.querySelector('#flow-data').textContent);
+    const {values,unit,name,secondary=[]}=series,labels=series.labels.map((v,i)=>v+(series.partial?.[i]?' *':''));
     const fmt=(v,u)=>u==='COP'?pesos.format(v):new Intl.NumberFormat('es-CO').format(v)+' '+u;
     const datasets=[{label:name+' · '+unit,data:values,backgroundColor:'#237e87',borderRadius:5,maxBarThickness:44}];
     const scales={y:{beginAtZero:true,title:{display:true,text:unit},ticks:{maxTicksLimit:5,callback:v=>Intl.NumberFormat('es-CO',{notation:'compact'}).format(v)}},x:{grid:{display:false}}};

@@ -71,3 +71,5 @@ nav.folio{box-sizing:border-box;padding:12px 16px;align-items:center}
 #view .series-picker a:not([aria-current]){background:#f4f9fb;color:#20506c}
 .capital-strip .kpi>strong{font-size:1.28rem;line-height:1.35}
 .capital-strip .kpi:first-child a{color:white;text-decoration:underline}
+#reports .r-tabs a[aria-current="page"],#reports .r-sub a[aria-current="page"]{color:#fff;background:#165582;text-decoration:none}
+.dark-rail .series-picker a:not([aria-current]){border-color:#638592}

@@ -122,6 +122,20 @@ def resumen(creditos, corte, desde, observado):
                 puente_componentes=dict(total_menos_capital_e_interes=r_total,capital_menos_desglose=r_capital))
 
 
+def saldo_plan_conciliable(c, hoy, *, financiado, capital_plan, cuotas, cambios):
+    if (not cambios and c.linea == 'LIBRANZA' and c.estado in ESTADOS_CARTERA
+            and financiado is not None and financiado == capital_plan and c.plazo == cuotas):
+        try:
+            return preliquidar(c, hoy)['capital_insoluto']
+        except ValidationError:
+            pass
+    return None
+
+
+def financiado_documentado(c):
+    return c.capital_financiado if all(v is not None for v in (c.monto_aprobado,c.comision,c.iva_comision)) else None
+
+
 def puente(c, hoy):
     cuotas = c.tabla_amortizacion.all()
     plan = cuotas.aggregate(n=Count('pk'), nominal=Sum('valor_cuota'),capital=Sum('capital_a_pagar'),
@@ -134,7 +148,7 @@ def puente(c, hoy):
     diferencia = rest-c.saldo_pendiente if rest is not None and c.saldo_pendiente is not None else None
     reest = ReestructuracionCredito.objects.filter(credito=c)
     redondeos = HistorialEstado.objects.filter(credito=c,clave_idempotencia__startswith='reconciliacion-redondeo:cuota:')
-    financiado = c.capital_financiado if all(v is not None for v in (c.monto_aprobado,c.comision,c.iva_comision)) else None
+    financiado = financiado_documentado(c)
     cambios = reest.count()
     nominal, pactado, imputado = plan['nominal'], c.total_a_pagar, detalles['aplicado'] or ZERO
     tramos = None
@@ -142,13 +156,8 @@ def puente(c, hoy):
         tramos = dict(plan_menos_pactado=nominal-pactado,
                       reduccion_cabecera_menos_apuntes=pactado-c.saldo_pendiente-imputado,
                       apuntes_menos_reduccion_plan=imputado-(nominal-rest))
-    saldo_financiado = None
-    if (not cambios and c.linea == 'LIBRANZA' and c.estado in ESTADOS_CARTERA
-            and financiado is not None and financiado == plan['capital'] and c.plazo == plan['n']):
-        try:
-            saldo_financiado = preliquidar(c, hoy)['capital_insoluto']
-        except ValidationError:
-            pass  # El control existente rechazo la conciliacion. No usar la cabecera como sustituto.
+    saldo_financiado = saldo_plan_conciliable(c,hoy,financiado=financiado,capital_plan=plan['capital'],
+                                             cuotas=plan['n'],cambios=cambios)
     return dict(estado=c.estado, aprobado=c.monto_aprobado, financiado_segun_cabecera=financiado,
         saldo_financiado_conciliado_con_plan=saldo_financiado, puente_aritmetico=tramos,
         fecha_desembolso_registrada=c.fecha_desembolso, neto_girado=None, fecha_valor_bancaria=None,
