@@ -266,6 +266,20 @@ def workspace(request,kind,grupo=None,credito=None,cuota=None):
                         total=Count('pk'),pending=Count('pk',filter=open_due),
                         overdue=Count('pk',filter=open_due & Q(fecha_vencimiento__lt=today)),
                         upcoming=Min('fecha_vencimiento',filter=open_due & Q(fecha_vencimiento__gte=today)))
+                    from .originacion_v2 import L, P, permitted, qs_for
+                    allowed = permitted(request.user)
+                    case = None
+                    relation = getattr(c, 'origen_prestador', None)
+                    if P in allowed and relation and relation.estado == 'COMPLETADO':
+                        prod = P
+                        case = qs_for(P).filter(aprobaciones_internas__pk=relation.gate_id).first()
+                    elif L in allowed and c.linea == 'LIBRANZA' and not relation:
+                        prod = L
+                        case = qs_for(L).filter(pk=c.pk).first()
+                    if case:
+                        ctx.update(case_ref=case.numero_credito if prod==L else f'PS-{case.pk}',
+                                   case_status=case.get_estado_display(), counterpart_label='Ver expediente de originación',
+                                   counterpart=reverse('gestion:v2o-file',args=(prod,case.pk)))
                     ctx.update(title=c.numero_credito,credit=c,company=orgname)
                     ctx['crumbs'].append((c.numero_credito,url(file,baseline)))
                     ctx['tabs']=[(key,label,url(file,{**baseline,'tab':key})) for key,label in FILE.items()]

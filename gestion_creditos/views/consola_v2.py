@@ -6,7 +6,7 @@ from calendar import monthrange
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from gestion_creditos.services.indicadores_v1 import universo
-from gestion_creditos.services.reportes_v2 import project
+from gestion_creditos.services.reportes_v2 import project, Refinar
 from urllib.parse import urlencode
 
 from django.http import QueryDict
@@ -20,6 +20,8 @@ from gestion_creditos.services.indicadores_catalogo import catalogo
 from gestion_creditos.services.tesoreria_libranza import es_operador
 from gestion_creditos.services.reporte_sme import ZONA
 from gestion_creditos.templatetags.consola_lab import estado_indicador
+from gestion_creditos.services.analitica_panel import SERIES, capital_con_plan, seleccion
+from gestion_creditos.services.reporte_sme import cierre_solo_lectura
 from .consola_acceso import API, BASE as ASSETS, private
 from .indicadores_v1 import indicadores
 from .reporte_sme import PERMISO
@@ -91,7 +93,8 @@ def console(request, nivel='resumen'):
     def respond(status=200):
         return render(request,'consola_v2/content.html' if partial else 'consola_v2/layout.html',ctx,status=status)
 
-    if set(q)-set(FILTERS) or any(len(q.getlist(k))!=1 for k in q):
+    options = {'grafica','capital'} if nivel=='resumen' else set()
+    if q.get('grafica', 'flujos') not in SERIES or q.get('capital', '1') != '1' or set(q)-set(FILTERS)-options or any(len(q.getlist(k))!=1 for k in q):
         ctx['error']='Parámetros de consulta no válidos.'
         return respond(400)
     inner = copy(request)
@@ -132,12 +135,25 @@ def console(request, nivel='resumen'):
         if nivel=='resumen':
             ctx['components']=[(label,m[k]['valor']) for k,label in COMP]
             ctx['chart']={'labels':[s for _,s in COMP],'values':[m[k]['valor'] for k,_ in COMP]}
+            ctx['chart']['total']=m['recaudo_aplicado']['valor']
             ctx['chart']['partes']=partes_conciliadas(ctx['chart']['values'],m['recaudo_aplicado']['valor'],
                 m['descuadre_componentes'].get('apuntes_sin_cuadre'))
             observed=datetime.fromisoformat(data['observado'])
             cut=date.fromisoformat(data['corte'])
             since=date.fromisoformat(data['desde']) if data.get('desde') else None
             flows=project('flujos',universo(filters.get('producto')),since,cut,observed,request.user)
+            series_key = q.get('grafica', 'flujos')
+            scope = universo(filters.get('producto'))
+            with cierre_solo_lectura():
+                try:
+                    ctx['analysis_series'] = seleccion(series_key, scope, since, cut, observed, request.user, filters.get('producto'), flows)
+                except Refinar as exc:
+                    ctx['error'] = str(exc)
+                    return respond(422)
+                if 'capital' in q and not ctx['historic']:
+                    ctx['capital_plan'] = capital_con_plan(scope, cut)
+            ctx['chart_links'] = [(k, label, icon, '?' + urlencode({**q.dict(),'grafica':k})) for k,(label,icon) in SERIES.items()]
+            ctx['capital_link'] = '?' + urlencode({**q.dict(), 'capital':'1'})
             partial_months=[not mes_completo(row[0],since,cut,observed.astimezone(ZONA).date()) for row in flows.rows]
             ctx.update(trend={**flows.chart,'partial':partial_months},flow_rows=flows.rows,comparison=None,
                        meses_visibles=[(*r,p) for r,p in zip(flows.rows,partial_months)],

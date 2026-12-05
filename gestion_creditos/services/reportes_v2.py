@@ -41,6 +41,8 @@ class Table:
     note: str
     links: dict = field(default_factory=dict)
     chart: dict | None = None
+    locations: list = field(default_factory=list)
+    chart_notice: str = ''
 
 
 def project(key, qs, since, cut, observed, user, *, company=None, product=None, credit=None, cohort=''):
@@ -86,18 +88,20 @@ def project(key, qs, since, cut, observed, user, *, company=None, product=None, 
         return Table(('Empresa','Créditos','Abiertos','Saldo informado · COP','Saldo cuotas · COP','Vencido · COP','Aplicado · COP'),
                      [(r['empresa'],r['creditos'],r['abiertos'],r['saldo'],r['plan'],r['vencido'],r['aplicado']) for r in rows],
                      'Gráfica: hasta ocho mayores saldos informados conocidos. Tabla: todos los grupos, incluido Sin empresa. Aplicaciones por período.',
-                     {i:('empresa',r['grupo'] or 0) for i,r in enumerate(rows)},dict(labels=[r['empresa'] for r in top],values=[r['saldo'] for r in top]))
+                     {i:('empresa',r['grupo'] or 0) for i,r in enumerate(rows)},dict(labels=[r['empresa'] for r in top],values=[r['saldo'] for r in top]),
+                     chart_notice=('No hay empresas con saldo informado.' if not top else
+                                   'Todos los saldos representados son cero.' if all(r['saldo']==0 for r in top) else ''))
     if key=='geografia':
         firms=Empresa.objects.all()
         if company:
             firms=firms.filter(pk=company)
         if product or credit:
             firms=firms.filter(pk__in=qs.values('grupo'))
-        geo=obtener_presencia_empresas(firms)
-        return Table(('Departamento','Municipio','Empresas','Representable','Fuente de coordenadas'),
-                     [(r['departamento'],r['municipio'],r['empresas'],'Sí' if r['ubicacion_representable'] else 'No',r['fuente_coordenadas']) for r in geo['ubicaciones']]
-                     +[(None,'Sin ubicación registrada',geo['sin_ubicacion_registrada'],'No',None)],
-                     f"Directorio actual: {geo['total_empresas']} empresas; {geo['con_ubicacion_representable']} representables. No es la ubicación del titular. Sin filtro, incluye empresas sin crédito.")
+        geo=obtener_presencia_empresas(firms,incluir_nombres_empresas=True)
+        return Table(('Departamento','Municipio','Empresas','Representable'),
+                     [(r['departamento'],r['municipio'],r['empresas'],'Sí' if r['ubicacion_representable'] else 'No') for r in geo['ubicaciones']]
+                     +[(None,'Sin ubicación registrada',geo['sin_ubicacion_registrada'],'No')],
+                     f"Directorio actual: {geo['total_empresas']} empresas; {geo['con_ubicacion_representable']} representables. No es la ubicación del titular. Sin filtro, incluye empresas sin crédito. Fuente: coordenadas registradas o centroides DANE MGN 2024.", locations=geo['mapa_ubicaciones'])
     if key in ('obligaciones','vencimientos'):
         inst=CuotaAmortizacion.objects.filter(credito__in=qs.filter(estado__in=ESTADOS_CARTERA),pagada=False).annotate(resto=RESIDUO).filter(resto__gt=0)
         if key=='vencimientos':

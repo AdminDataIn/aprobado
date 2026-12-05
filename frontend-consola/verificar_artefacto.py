@@ -11,10 +11,10 @@ FILES = ('console.js','design.css','skin.css','icons.svg','jakarta.woff2','LICEN
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('directory',type=Path,nargs='?',default=DEFAULT)
-    parser.add_argument('--version',choices=('r1','r2'),default='r1')
+    parser.add_argument('--version',choices=('r1','r2','r3'),default='r1')
     args=parser.parse_args()
     folder=DEFAULT.parent.parent / args.version / 'assets' if args.directory==DEFAULT else args.directory
-    manifest='manifest.json' if args.version=='r1' else 'manifest-r2.json'
+    manifest='manifest.json' if args.version=='r1' else f'manifest-{args.version}.json'
     files=FILES if args.version=='r1' else (*FILES,'refinement.css')
     expected=json.loads((HERE/manifest).read_text('utf-8'))
     actual={name:hashlib.sha256((folder/name).read_bytes()).hexdigest() for name in files}

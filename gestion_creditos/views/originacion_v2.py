@@ -297,6 +297,15 @@ def center(request,product=None,pk=None):
                 if c and request.user.has_perm('gestion_creditos.view_credito'):
                     org=getattr(getattr(c,'detalle_libranza',None),'empresa_id',None)
                     ctx['financial']=link(BASE+f'empresas/{org or 0}/creditos/{c.pk}/',{'producto':product.upper()})
+                from .cartera_v2 import person
+                identity = request.user.has_perm('gestion_creditos.view_identity_documents')
+                if product == L:
+                    ctx.update(person(obj, identity))
+                else:
+                    ctx.update(holder=obj.nombre_completo, doc_type=obj.tipo_documento if identity else '',
+                               doc_number=obj.numero_documento if identity else '')
+                ctx.update(case_ref=ctx['ref'], case_status=ctx['status'], company=ctx['empresa'],
+                           counterpart=ctx.get('financial'), counterpart_label='Ver expediente financiero')
                 if product==L and operaciones_habilitadas() and obj.usuario_id!=request.user.pk and request.user.has_perm('gestion_creditos.change_credito'):
                     ctx['action']=('anular' if tab=='resumen' and obj.estado in ESTADOS_ANULABLES_POR_ERROR_DATOS else
                                    'desembolsar' if tab=='desembolso' and obj.estado=='PENDIENTE_TRANSFERENCIA' else None)

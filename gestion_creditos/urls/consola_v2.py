@@ -6,6 +6,8 @@ from gestion_creditos.views.consola_v2 import console
 from gestion_creditos.views import originacion_v2 as orig
 from gestion_creditos.views import reportes_v2 as reports
 
+from gestion_creditos.views.gestion_interna_v2 import panel
+
 company = 'empresas/<int:grupo>/'
 credit = company + 'creditos/<int:credito>/'
 urlpatterns = [
@@ -18,6 +20,10 @@ urlpatterns = [
         (credit+'sin-cuota/', 'sin_cuota'),
     )
 ]
+
+urlpatterns += [path(route, panel, {'area':area}, name='v2-'+area) for route,area in [
+    ('administracion/usuarios/','usuarios'), ('administracion/restricciones/','restricciones'),
+    ('cartera/obligaciones/','obligaciones')]]
 
 from gestion_creditos.views.tesoreria_v2 import center, SECTIONS
 

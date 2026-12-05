@@ -1,8 +1,9 @@
 import htmx from 'htmx.org';
-import {Chart,BarController,BarElement,CategoryScale,LinearScale,Tooltip,DoughnutController,ArcElement,Legend} from 'chart.js';
+import {Chart,LineController,LineElement,PointElement,BarController,BarElement,CategoryScale,LinearScale,Tooltip,DoughnutController,ArcElement,Legend} from 'chart.js';
 import './shell';
+import {paintMap} from './territorio';
 
-Chart.register(BarController,BarElement,CategoryScale,LinearScale,Tooltip,DoughnutController,ArcElement,Legend);
+Chart.register(LineController,LineElement,PointElement,BarController,BarElement,CategoryScale,LinearScale,Tooltip,DoughnutController,ArcElement,Legend);
 Chart.defaults.plugins.legend.display=false;
 const pesos=new Intl.NumberFormat('es-CO',{style:'currency',currency:'COP',currencyDisplay:'code'});
 htmx.config.allowEval=false;
@@ -11,7 +12,8 @@ htmx.config.selfRequestsOnly=true;
 Chart.defaults.font.family='Jakarta, Segoe UI, sans-serif';
 Chart.defaults.color='#475e6c';
 Chart.defaults.borderColor='#e0e8ed';
-const motion=()=>matchMedia('(prefers-reduced-motion: reduce)').matches?false:{duration:360};
+let update=false;
+const motion=()=>matchMedia('(prefers-reduced-motion: reduce)').matches?false:{duration:update?520:1020};
 let chart,trend;
 const compact=document.querySelector('#compact');
 function setCompact(on){
@@ -21,6 +23,7 @@ function setCompact(on){
 compact?.addEventListener('click',()=>{const on=!document.body.classList.contains('compact');setCompact(on);sessionStorage.setItem('v2nav',on?'1':'0')});
 setCompact(sessionStorage.getItem('v2nav')==='1');
 function sync(){
+  paintMap();
   for(const badge of document.querySelectorAll('.badge,.tag21')){
     const state=badge.textContent.trim().toLowerCase();
     badge.dataset.tone=/^(activo|pagado|conciliado|aprobado)$/.test(state)?'ok':
@@ -49,12 +52,14 @@ function sync(){
   document.querySelector('#crumb').textContent=title;
   const flow=view.querySelector('#flow');
   if(flow){
-    const {labels:months,values,partial=[]}=JSON.parse(view.querySelector('#flow-data').textContent);
-    const formatter=new Intl.DateTimeFormat('es-CO',{month:'short',year:'2-digit',timeZone:'UTC'});
-    const labels=months.map((m,i)=>formatter.format(new Date(m+'-01T12:00:00Z'))+(partial[i]?' *':''));
-    trend=new Chart(flow,{type:'bar',data:{labels,datasets:[{label:'Aplicado · COP',data:values,backgroundColor:months.map((_,i)=>partial[i]?'#91b9bf':'#2f8290'),borderRadius:5,maxBarThickness:48}]},
-      options:{responsive:true,maintainAspectRatio:false,animation:motion(),plugins:{tooltip:{callbacks:{label:i=>new Intl.NumberFormat('es-CO',{style:'currency',currency:'COP'}).format(i.raw)}}},
-      scales:{y:{beginAtZero:true,title:{display:true,text:'Recaudo aplicado (COP)'},ticks:{maxTicksLimit:4,callback:v=>Intl.NumberFormat('es-CO',{notation:'compact'}).format(v)}},x:{grid:{display:false}}}}});
+    const {labels,values,unit,name,secondary=[]}=JSON.parse(view.querySelector('#flow-data').textContent);
+    const fmt=(v,u)=>u==='COP'?pesos.format(v):new Intl.NumberFormat('es-CO').format(v)+' '+u;
+    const datasets=[{label:name+' · '+unit,data:values,backgroundColor:'#237e87',borderRadius:5,maxBarThickness:44}];
+    const scales={y:{beginAtZero:true,title:{display:true,text:unit},ticks:{maxTicksLimit:5,callback:v=>Intl.NumberFormat('es-CO',{notation:'compact'}).format(v)}},x:{grid:{display:false}}};
+    if(secondary.length){datasets.push({type:'line',label:'Créditos',data:secondary,yAxisID:'count',order:-1,borderColor:'#c27b22',pointRadius:3,spanGaps:false});
+      scales.count={position:'right',beginAtZero:true,title:{display:true,text:'Créditos'},ticks:{precision:0},grid:{drawOnChartArea:false}};}
+    trend=new Chart(flow,{type:'bar',data:{labels,datasets},options:{responsive:true,maintainAspectRatio:false,animation:motion(),scales,
+      plugins:{legend:{display:!!secondary.length,labels:{usePointStyle:true,pointStyle:'circle'}},tooltip:{callbacks:{label:i=>fmt(i.raw,i.dataset.yAxisID==='count'?'créditos':unit)}}}}});
   }
   if(selected==='reportes'){
     const key=view.querySelector('.r-tabs [aria-current]')?.pathname.split('/').filter(Boolean).pop();
@@ -62,12 +67,14 @@ function sync(){
   }
   const canvas=view.querySelector('#composition');
   if(!canvas)return;
-  const {labels,values,unit,partes}=JSON.parse(view.querySelector('#composition-data').textContent);
+  const {labels,values,unit,partes,total}=JSON.parse(view.querySelector('#composition-data').textContent);
   if(partes===true){
-    chart=new Chart(canvas,{type:'doughnut',data:{labels,datasets:[{data:values.map(Number),
+    const center={id:'central',afterDraw(c){const arc=c.getDatasetMeta(0).data[0];if(!arc||total==null)return;
+      const g=c.ctx;g.save();g.fillStyle=Chart.defaults.color;g.font='bold 13px Jakarta, sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText(pesos.format(total),arc.x,arc.y,arc.innerRadius*1.75);g.restore()}};
+    chart=new Chart(canvas,{type:'doughnut',plugins:[center],data:{labels,datasets:[{data:values.map(Number),
       backgroundColor:['#145da8','#398580','#ac8b2d','#7389a2'],borderWidth:1}]},
       options:{responsive:true,maintainAspectRatio:false,animation:motion(),cutout:'62%',
-        plugins:{legend:{display:true,position:'bottom',labels:{boxWidth:10}},tooltip:{callbacks:{
+        plugins:{legend:{display:true,position:'bottom',labels:{usePointStyle:true,pointStyle:'circle',boxWidth:10}},tooltip:{callbacks:{
           label:i=>i.label+': '+pesos.format(i.raw)}}}}});
     return;
   }
@@ -78,6 +85,9 @@ function sync(){
     scales:{x:{beginAtZero:true,ticks:{maxTicksLimit:5,callback:v=>Intl.NumberFormat('es-CO',{notation:'compact'}).format(v)}},
             y:{grid:{display:false}}}}});
 }
+document.addEventListener('htmx:beforeCleanupElement',e=>{
+ for(const c of [chart,trend])if(c?.canvas && e.detail.elt.contains(c.canvas))c.destroy();
+});
 const activeReads=new Set();
 document.addEventListener('htmx:beforeRequest',e=>{
  if(e.detail.requestConfig?.verb?.toLowerCase()!=='get')return;
@@ -91,7 +101,7 @@ document.addEventListener('pointerover',e=>{const d=e.target.closest('.kpi .meth
 document.addEventListener('pointerout',e=>{const d=e.target.closest('.kpi .method');if(d&&!d.contains(e.relatedTarget)&&!d.contains(document.activeElement))d.open=false});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelectorAll('.method[open]').forEach(d=>d.open=false)});
 function failed(){const box=document.querySelector('.network-error');if(box)box.hidden=false;}
-document.body.addEventListener('htmx:afterSwap',()=>{sync();document.querySelector('main').focus()});
+document.body.addEventListener('htmx:afterSwap',()=>{update=true;sync();document.querySelector('main').focus()});
 document.body.addEventListener('htmx:beforeSwap',e=>{
   if([400,422].includes(e.detail.xhr.status)){e.detail.shouldSwap=true;e.detail.isError=false;}
 });
@@ -144,3 +154,19 @@ function themeRail(dark){document.body.classList.toggle('dark-rail',dark);theme?
 themeRail(sessionStorage.getItem('rail-dark')==='1');sync();theme?.addEventListener('click',()=>{const dark=!document.body.classList.contains('dark-rail');themeRail(dark);sync();sessionStorage.setItem('rail-dark',dark?'1':'0')});
 document.addEventListener('click',e=>{if(e.target.closest('[data-open-basis]'))document.getElementById('basis')?.showModal()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){const box=e.target.closest('.object-search');if(box){box.querySelector('.matches').hidden=true;box.querySelector('input[type=search]').focus()}}});
+const tip=document.createElement('div');
+tip.id='indicator-help';tip.className='floating-help';tip.hidden=true;tip.setAttribute('role','tooltip');document.body.append(tip);
+let owner;
+function closeHelp(){owner?.removeAttribute('aria-describedby');owner=null;tip.hidden=true}
+function reveal(el){closeHelp();owner=el;el.setAttribute('aria-describedby',tip.id);tip.textContent=el.dataset.help;tip.hidden=false;
+ const rect=el.getBoundingClientRect(),box=tip.getBoundingClientRect();
+ tip.style.left=Math.max(8,Math.min(innerWidth-box.width-8,rect.left))+'px';
+ tip.style.top=Math.max(8,rect.bottom+box.height+8<innerHeight?rect.bottom+6:rect.top-box.height-6)+'px';}
+for(const evt of ['focusin','click','pointerover'])document.addEventListener(evt,e=>{
+ const el=e.target.closest('[data-help]');if(el)reveal(el);else if(evt!=='pointerover')closeHelp();
+});
+document.addEventListener('pointerout',e=>{if(owner && owner.contains(e.target)&&!owner.contains(e.relatedTarget)&&document.activeElement!==owner)closeHelp()});
+document.addEventListener('focusout',e=>{if(owner===e.target)closeHelp()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeHelp()});
+window.addEventListener('resize',closeHelp);document.addEventListener('scroll',closeHelp,true);
+document.addEventListener('htmx:beforeSwap',closeHelp);

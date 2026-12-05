@@ -550,7 +550,7 @@ def get_admin_dashboard_context(user, request=None):
     }
 
 
-def get_admin_obligaciones_context(request):
+def get_admin_obligaciones_context(request, *, filas=20, orden=None):
     filtros = parse_admin_dashboard_filters(request)
     creditos_cartera = filtros.aplicar_dimensiones_credito(
         _base_admin_queryset().filter(estado__in=ESTADOS_CARTERA)
@@ -578,10 +578,13 @@ def get_admin_obligaciones_context(request):
         'cartera_vencida': resumen_gerencial['total_vencido'],
         'mora_maxima': resumen_gerencial['mora_maxima'],
     }
+    if orden == 'referencia':
+        filtradas = filtradas.order_by('numero_credito', 'pk')
+        empresas = sorted(empresas, key=lambda x: x['empresa_nombre_reporte'] or '')
     if vista == 'empresa':
-        pagina = Paginator(empresas, 20).get_page(request.GET.get('page'))
+        pagina = Paginator(empresas, filas).get_page(request.GET.get('page'))
     else:
-        pagina = Paginator(filtradas, 20).get_page(request.GET.get('page'))
+        pagina = Paginator(filtradas, filas).get_page(request.GET.get('page'))
         pagina.object_list = [_serializar_obligacion(credito) for credito in pagina.object_list]
         from gestion_creditos.credit_services import obtener_opciones_reconciliacion_redondeo
 

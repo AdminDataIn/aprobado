@@ -19,13 +19,13 @@ ABIERTOS = 'Credito ACTIVO/EN_MORA; no incluye solicitudes sin credito del Core.
 CUOTAS = 'CuotaAmortizacion sobre creditos abiertos; impagas con residuo positivo.'
 PAGOS = 'HistorialPago EXITOSO; no sumar actas, remanentes ni pagos fallidos.'
 DETALLES = 'DetalleContablePago del credito; no extrapolar a pagos sin detalle.'
-STOCK = 'Instantanea actual; no reconstruye stock historico.'
-FLUJO = 'fecha_aplicacion del asiento; intervalo local inclusivo.'
+STOCK = 'Saldo observado hoy. No permite saber cuánto se debía en una fecha anterior.'
+FLUJO = 'Se cuenta el día en que se aplicó el asiento en Bogotá, no necesariamente el día de la transferencia.'
 C = Indicador
 CATALOGO = {
     'cartera_cabecera': C('Cartera de cabecera', 'Saldo informado, no principal insoluto.', 'sum(saldo_pendiente)', 'Credito', STOCK, ABIERTOS, 'Comparar con plan por obligacion'),
     'cartera_plan': C('Saldo de cuotas', 'Residuo de cuotas del plan vigente.', 'sum(max(valor_cuota-coalesce(monto_pagado,0),0))', 'CuotaAmortizacion', STOCK, CUOTAS, 'Puente plan menos cabecera'),
-    'capital_cabecera': C('Capital informado', 'Campo operativo, no certificacion del principal.', 'sum(capital_pendiente)', 'Credito', STOCK, ABIERTOS, 'Contar no nulos y contrastar con origen e imputaciones', 'PARCIAL'),
+    'capital_cabecera': C('Capital informado', 'Importe registrado en la ficha del crédito. Compáralo con el plan y los pagos antes de usarlo como capital pendiente.', 'sum(capital_pendiente)', 'Credito', STOCK, ABIERTOS, 'Contar no nulos y contrastar con origen e imputaciones', 'PARCIAL'),
     'capital_insoluto': C('Capital insoluto certificado', 'Principal efectivamente financiado menos amortizacion y ajustes autorizados.', 'requiere origen y trazabilidad completos', 'Liquidacion, plan y aplicaciones', STOCK, ABIERTOS, 'Conciliacion independiente de movimientos', 'NO_DISPONIBLE'),
     'mora_contractual': C('Cuotas vencidas', 'Residuo exigible por calendario, incluye interes.', 'sum(residuo donde vencimiento < hoy)', 'CuotaAmortizacion', STOCK, CUOTAS, 'Contrastar con listado de cuotas vencidas'),
     'mora_operativa': C('Mora operativa', 'Misma base con exclusiones de politica vigentes.', 'calcular_total_en_mora(creditos)', 'dashboard_metrics', STOCK, CUOTAS, 'Distinguir exclusion de Libranza del vencimiento real'),

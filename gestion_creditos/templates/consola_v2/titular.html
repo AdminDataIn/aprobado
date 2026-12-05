@@ -1,0 +1,4 @@
+<div class="holder"><div><h1>{{ holder }}</h1>{% if doc_number %}<small>{{ doc_type }} {{ doc_number }}</small>{% endif %}
+<p>{{ product }} · {{ company|default:'Sin empresa registrada' }}</p>
+<p>{% if case_ref %}Solicitud {{ case_ref }} · {{ case_status }}{% endif %}{% if credit %} · Crédito {{ credit.numero_credito }} · {{ credit.get_estado_display }}{% else %} · Sin crédito financiero vinculado{% endif %}</p>
+{% if counterpart %}<a hx-boost="false" href="{{ counterpart }}">{{ counterpart_label }} →</a>{% endif %}</div></div>
