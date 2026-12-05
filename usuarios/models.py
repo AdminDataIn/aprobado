@@ -123,6 +123,12 @@ class PagadorAccessToken(models.Model):
         return not self.used_at and not self.invalidated_at and self.expires_at > timezone.now()
 
 
+class SuspensionAcceso(models.Model):
+    """Una suspensión explícita no es una cuenta pendiente de su primera activación."""
+    usuario = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, primary_key=True)
+    creada_en = models.DateTimeField(auto_now_add=True)
+
+
 class InvestorAccessToken(models.Model):
     class TipoToken(models.TextChoices):
         ACTIVACION = 'activacion', 'Activacion'

@@ -205,8 +205,13 @@ def workspace(request,kind,grupo=None,credito=None,cuota=None):
             pays=request.user.has_perm('usuarios.view_perfilpagador')
             if kind=='empresas':
                 ctx['crumbs'].append(('Empresas',ctx['directory']))
-                rows=data_page(ctx,projection.directory(qs,p.get('q',''),p.get('convenio'),p.get('orden','nombre')),p,'pe',request.path)
-                projection.enrich(rows,qs,group=True,today=today,since=since,cutoff=now,payers=pays)
+                groups=list(projection.directory(qs,p.get('q',''),p.get('convenio'),p.get('orden','nombre')))
+                for offset in range(0,len(groups),500):
+                    projection.enrich(groups[offset:offset+500],qs,group=True,today=today,since=since,cutoff=now,payers=pays)
+                ctx['sumas'] = {key:sum(r[key] for r in groups) if all(r[key] is not None for r in groups) else None
+                                for key in ('creditos','abiertos','pendientes','saldo','plan','vencido','aplicado','delta')}
+                ctx['sumas']['empresas'] = sum(r['grupo'] is not None for r in groups)
+                rows=data_page(ctx,groups,p,'pe',request.path)
                 for r in rows:r['url']=url(BASE+f"empresas/{r['grupo'] or 0}/",{**baseline,'origen':'empresas'})
                 ctx['company_name_sort']=url(request.path,{**p,'pe':1,'orden':'-nombre' if p.get('orden','nombre')=='nombre' else 'nombre'})
                 ctx['company_count_sort']=url(request.path,{**p,'pe':1,'orden':'-creditos' if p.get('orden')=='creditos' else 'creditos'})

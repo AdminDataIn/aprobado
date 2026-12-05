@@ -584,6 +584,12 @@ if DJANGO_CELERY_BEAT_AVAILABLE:
 
 # The separately authorized administrative console is read-only and off by default.
 ADMIN_CONSOLA_V2 = os.environ.get('APROBADO_ADMIN_CONSOLA_V2', '') == '1'
+# Account maintenance is independent of all financial writers. No implicit targets.
+ADMIN_CONSOLA_V2_CUENTAS = os.environ.get('APROBADO_ADMIN_CONSOLA_V2_CUENTAS') == '1'
+ADMIN_CONSOLA_V2_CUENTAS_NOMINALES = frozenset(int(x) for x in os.environ.get(
+    'APROBADO_ADMIN_CONSOLA_V2_CUENTAS_NOMINALES', '').split(',') if x.strip().isascii() and x.strip().isdigit())
+# Nominative permission delegations use entries "user_id:app.codename". Empty by default.
+ADMIN_CONSOLA_V2_DELEGACIONES = frozenset(filter(None, os.environ.get('APROBADO_ADMIN_CONSOLA_V2_DELEGACIONES','').split(',')))
 ADMIN_CONSOLA_V2_RESTRICCIONES = os.environ.get('APROBADO_ADMIN_CONSOLA_V2_RESTRICCIONES') == '1'
 ADMIN_CONSOLA_V2_OPERACIONES = os.environ.get('APROBADO_ADMIN_CONSOLA_V2_OPERACIONES') == '1'
 

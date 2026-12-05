@@ -8,13 +8,20 @@ Chart.defaults.plugins.legend.display=false;
 const pesos=new Intl.NumberFormat('es-CO',{style:'currency',currency:'COP',currencyDisplay:'code'});
 htmx.config.allowEval=false;
 htmx.config.historyCacheSize=0;
+// Financial pages are deliberately not cached. Restore the whole authenticated shell on Back.
+htmx.config.refreshOnHistoryMiss=true;
 htmx.config.selfRequestsOnly=true;
 Chart.defaults.font.family='Jakarta, Segoe UI, sans-serif';
 Chart.defaults.color='#475e6c';
 Chart.defaults.borderColor='#e0e8ed';
 let update=false;
 const motion=()=>matchMedia('(prefers-reduced-motion: reduce)').matches?false:{duration:update?520:1020};
-let chart,trend;
+let chart,trend,periodKey,frame;
+const palette=['#145da8','#178477','#ae711e','#795fa7'];
+const payload=id=>JSON.parse(document.getElementById(id)?.textContent || '{}');
+function schedule(){cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>sync());}
+function chooseMonth(value){const select=document.getElementById('collection-period');if(select&&[...select.options].some(o=>o.value===value)){select.value=value;schedule()}}
+document.addEventListener('change',e=>{if(e.target.id==='collection-period')schedule()});
 const compact=document.querySelector('#compact');
 function setCompact(on){
  document.body.classList.toggle('compact',on);compact?.setAttribute('aria-expanded',String(!on));
@@ -22,14 +29,14 @@ function setCompact(on){
 }
 compact?.addEventListener('click',()=>{const on=!document.body.classList.contains('compact');setCompact(on);sessionStorage.setItem('v2nav',on?'1':'0')});
 setCompact(sessionStorage.getItem('v2nav')==='1');
-function sync(){
+function sync(force=false){
   paintMap();
   for(const badge of document.querySelectorAll('.badge,.tag21')){
     const state=badge.textContent.trim().toLowerCase();
     badge.dataset.tone=/^(activo|pagado|conciliado|aprobado)$/.test(state)?'ok':
       /anulad|rechaz|mora|no conciliado/.test(state)?'stop':/pendiente|parcial|revisión/.test(state)?'warn':'info';
   }
-  chart?.destroy();trend?.destroy();
+  if(force){chart?.destroy();trend?.destroy()}
   Chart.defaults.color=document.body.classList.contains('dark-rail')?'#c3d9e5':'#365363';
   Chart.defaults.borderColor=document.body.classList.contains('dark-rail')?'#405763':'#d8e2e9';
   const view=document.querySelector('#view');
@@ -50,37 +57,49 @@ function sync(){
   const title=view.querySelector('h1').textContent;
   document.title=title+' · Aprobado';
   document.querySelector('#crumb').textContent=title;
+  const selectedSeries=view.querySelector('.series-picker [aria-current]');
+  const seriesField=view.querySelector('.filters [name=grafica]');
+  if(selectedSeries && seriesField)seriesField.value=new URL(selectedSeries.href).searchParams.get('grafica')||'flujos';
   const flow=view.querySelector('#flow');
-  if(flow){
+  if(flow && trend?.canvas!==flow){
     const series=JSON.parse(view.querySelector('#flow-data').textContent);
     const {values,unit,name,secondary=[]}=series,labels=series.labels.map((v,i)=>v+(series.partial?.[i]?' *':''));
     const fmt=(v,u)=>u==='COP'?pesos.format(v):new Intl.NumberFormat('es-CO').format(v)+' '+u;
     const datasets=[{label:name+' · '+unit,data:values,backgroundColor:'#237e87',borderRadius:5,maxBarThickness:44}];
     const scales={y:{beginAtZero:true,title:{display:true,text:unit},ticks:{maxTicksLimit:5,callback:v=>Intl.NumberFormat('es-CO',{notation:'compact'}).format(v)}},x:{grid:{display:false}}};
+    const stacked=series.key==='flujos', months=payload('collection-months');
+    if(stacked){datasets.splice(0,datasets.length,...payload('composition-data').labels.map((label,i)=>({label,data:series.labels.map(m=>months[m]?.values[i]??null),backgroundColor:palette[i],maxBarThickness:48})));scales.x.stacked=scales.y.stacked=true;}
     if(secondary.length){datasets.push({type:'line',label:'Créditos',data:secondary,yAxisID:'count',order:-1,borderColor:'#c27b22',pointRadius:3,spanGaps:false});
       scales.count={position:'right',beginAtZero:true,title:{display:true,text:'Créditos'},ticks:{precision:0},grid:{drawOnChartArea:false}};}
-    trend=new Chart(flow,{type:'bar',data:{labels,datasets},options:{responsive:true,maintainAspectRatio:false,animation:motion(),scales,
-      plugins:{legend:{display:!!secondary.length,labels:{usePointStyle:true,pointStyle:'circle'}},tooltip:{callbacks:{label:i=>fmt(i.raw,i.dataset.yAxisID==='count'?'créditos':unit)}}}}});
+    trend=new Chart(flow,{type:'bar',data:{labels,datasets},options:{responsive:true,maintainAspectRatio:false,animation:motion(),scales,interaction:{mode:"index",intersect:false},onClick:(_,items)=>{if(stacked&&items.length)chooseMonth(series.labels[items[0].index])},
+      plugins:{legend:{display:stacked||!!secondary.length,labels:{usePointStyle:true,pointStyle:'circle'}},tooltip:{callbacks:{label:i=>i.dataset.label+': '+fmt(i.raw,i.dataset.yAxisID==='count'?'créditos':unit),footer:items=>{const m=stacked&&months[series.labels[items[0]?.dataIndex]];return !m?'':m.partes?'Total aplicado: '+pesos.format(m.total):'Diferencia de conciliación: '+(m.residual==null?'Sin dato':pesos.format(m.residual))}}}}}});
   }
   if(selected==='reportes'){
-    const key=view.querySelector('.r-tabs [aria-current]')?.pathname.split('/').filter(Boolean).pop();
+    const key=view.dataset.reportSection;
     document.querySelectorAll('[data-report]').forEach(a=>{a.classList.toggle('selected',a.dataset.report===key);if(a.dataset.report===key)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});
   }
   const canvas=view.querySelector('#composition');
   if(!canvas)return;
-  const {labels,values,unit,partes,total}=JSON.parse(view.querySelector('#composition-data').textContent);
+  const period=document.getElementById('collection-period')?.value||'';
+  if(chart?.canvas===canvas && periodKey===period)return;
+  chart?.destroy();periodKey=period;
+  const base=payload('composition-data'), {labels,unit}=base;
+  const {values,partes,total,residual}=period?payload('collection-months')[period]:base;
+  const note=document.getElementById('collection-note'), breakdown=document.getElementById('collection-breakdown');
+  if(note){note.textContent=(period||'Acumulado filtrado')+' · Aplicado: '+(total==null?'Sin dato':pesos.format(total))+(partes?'':' · Sin composición porcentual acreditada. Diferencia: '+(residual==null?'Sin dato':pesos.format(residual)));}
+  if(breakdown){breakdown.replaceChildren();labels.forEach((label,i)=>{const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dt.style.borderColor=palette[i];dd.textContent=values[i]==null?'Sin dato':pesos.format(values[i])+(partes?' · '+Intl.NumberFormat('es-CO',{style:'percent',maximumFractionDigits:1}).format(Number(values[i])/Number(total)):'');breakdown.append(dt,dd)});}
   if(partes===true){
     const center={id:'central',afterDraw(c){const arc=c.getDatasetMeta(0).data[0];if(!arc||total==null)return;
       const g=c.ctx;g.save();g.fillStyle=Chart.defaults.color;g.font='bold 13px Jakarta, sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText(pesos.format(total),arc.x,arc.y,arc.innerRadius*1.75);g.restore()}};
     chart=new Chart(canvas,{type:'doughnut',plugins:[center],data:{labels,datasets:[{data:values.map(Number),
-      backgroundColor:['#145da8','#398580','#ac8b2d','#7389a2'],borderWidth:1}]},
+      backgroundColor:palette,borderWidth:1}]},
       options:{responsive:true,maintainAspectRatio:false,animation:motion(),cutout:'62%',
         plugins:{legend:{display:true,position:'bottom',labels:{usePointStyle:true,pointStyle:'circle',boxWidth:10}},tooltip:{callbacks:{
           label:i=>i.label+': '+pesos.format(i.raw)}}}}});
     return;
   }
   chart=new Chart(canvas,{type:'bar',data:{labels,datasets:[{data:values.map(v=>v===null?null:Number(v)),
-    backgroundColor:['#145da8','#398580','#ac8b2d','#7389a2'],maxBarThickness:18,borderRadius:5}]},
+    backgroundColor:palette,maxBarThickness:18,borderRadius:5}]},
     options:{indexAxis:'y',animation:motion(),responsive:true,maintainAspectRatio:false,
     plugins:{tooltip:{callbacks:{label:x=>unit?Intl.NumberFormat('es-CO').format(x.raw)+' '+unit:new Intl.NumberFormat('es-CO',{style:'currency',currency:'COP'}).format(x.raw)}}},
     scales:{x:{beginAtZero:true,ticks:{maxTicksLimit:5,callback:v=>Intl.NumberFormat('es-CO',{notation:'compact'}).format(v)}},
@@ -102,9 +121,10 @@ document.addEventListener('pointerover',e=>{const d=e.target.closest('.kpi .meth
 document.addEventListener('pointerout',e=>{const d=e.target.closest('.kpi .method');if(d&&!d.contains(e.relatedTarget)&&!d.contains(document.activeElement))d.open=false});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelectorAll('.method[open]').forEach(d=>d.open=false)});
 function failed(){const box=document.querySelector('.network-error');if(box)box.hidden=false;}
-document.body.addEventListener('htmx:afterSwap',()=>{update=true;sync();document.querySelector('main').focus()});
+document.body.addEventListener('htmx:afterSettle',()=>{update=true;schedule()});
+window.addEventListener('pageshow',schedule);
 document.body.addEventListener('htmx:beforeSwap',e=>{
-  if([400,422].includes(e.detail.xhr.status)){e.detail.shouldSwap=true;e.detail.isError=false;}
+  if(e.detail.target?.id!=='series-panel' && [400,422].includes(e.detail.xhr.status)){e.detail.shouldSwap=true;e.detail.isError=false;}
 });
 for(const event of ['htmx:sendError','htmx:responseError','htmx:timeout'])document.body.addEventListener(event,failed);
 document.addEventListener('submit',event=>{
@@ -152,7 +172,7 @@ document.addEventListener('input',async e=>{
 document.addEventListener('change',e=>{if(e.target.matches('.r-filter [name=producto]'))for(const box of e.target.form.querySelectorAll('.object-search')){const input=box.querySelector('input[type=search]');pending.get(input)?.abort();input.value='';input.setCustomValidity('');box.querySelector('[type=hidden]').value='';box.querySelector('.matches').hidden=true;box.querySelector('small').textContent='';}});
 const theme=document.querySelector('#rail-theme');
 function themeRail(dark){document.body.classList.toggle('dark-rail',dark);theme?.setAttribute('aria-pressed',String(dark))}
-themeRail(sessionStorage.getItem('rail-dark')==='1');sync();theme?.addEventListener('click',()=>{const dark=!document.body.classList.contains('dark-rail');themeRail(dark);sync();sessionStorage.setItem('rail-dark',dark?'1':'0')});
+themeRail(sessionStorage.getItem('rail-dark')==='1');sync();theme?.addEventListener('click',()=>{const dark=!document.body.classList.contains('dark-rail');themeRail(dark);sync(true);sessionStorage.setItem('rail-dark',dark?'1':'0')});
 document.addEventListener('click',e=>{if(e.target.closest('[data-open-basis]'))document.getElementById('basis')?.showModal()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){const box=e.target.closest('.object-search');if(box){box.querySelector('.matches').hidden=true;box.querySelector('input[type=search]').focus()}}});
 const tip=document.createElement('div');

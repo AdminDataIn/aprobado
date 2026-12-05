@@ -35,7 +35,7 @@ CATEGORIES = {
 }
 HEAD = [('cartera_plan','Saldo pendiente según cuotas','layers'),('cartera_cabecera','Saldo registrado','wallet'),
         ('mora_contractual','Vencimiento contractual','files'),('recaudo_aplicado','Recaudo aplicado','bank')]
-COMP = [('principal_aplicado','Principal'),('interes_aplicado','Intereses'),
+COMP = [('principal_aplicado','Capital'),('interes_aplicado','Intereses'),
         ('comision_aplicada','Comisión'),('iva_aplicado','IVA')]
 TITLES = {'resumen':'Resumen financiero', 'catalogo':'Catálogo de indicadores'}
 
@@ -142,6 +142,11 @@ def console(request, nivel='resumen'):
             cut=date.fromisoformat(data['corte'])
             since=date.fromisoformat(data['desde']) if data.get('desde') else None
             flows=project('flujos',universo(filters.get('producto')),since,cut,observed,request.user)
+            for month in flows.chart['meses'].values():
+                month['partes'] = partes_conciliadas(month['values'],month['total'],month['fallos'])
+                month['residual'] = month['total'] - sum(month['values']) if None not in month['values'] else None
+            ctx['meses_recaudo'] = flows.chart['meses']
+            ctx['chart']['residual'] = m['descuadre_componentes']['valor']
             series_key = q.get('grafica', 'flujos')
             scope = universo(filters.get('producto'))
             with cierre_solo_lectura():

@@ -11,7 +11,7 @@ FILES = ('console.js','design.css','skin.css','icons.svg','jakarta.woff2','LICEN
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('directory',type=Path,nargs='?',default=DEFAULT)
-    parser.add_argument('--version',choices=('r1','r2','r3'),default='r1')
+    parser.add_argument('--version',choices=('r1','r2','r3','r4'),default='r1')
     args=parser.parse_args()
     folder=DEFAULT.parent.parent / args.version / 'assets' if args.directory==DEFAULT else args.directory
     manifest='manifest.json' if args.version=='r1' else f'manifest-{args.version}.json'

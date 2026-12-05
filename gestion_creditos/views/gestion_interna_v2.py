@@ -1,3 +1,5 @@
+from django.db.models import Q
+from .cuentas_v2 import profiles, manageable, permitted_grants
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
@@ -26,18 +28,41 @@ def panel(request, area):
         if not request.user.has_perm('auth.view_user'):
             raise PermissionDenied
         q = request.GET.get('q','').strip()[:100]
-        rows = get_user_model().objects.filter(username__icontains=q).prefetch_related('groups').order_by('username','pk')
+        roles = {'pagador':'perfil_pagador', 'ejecutivo':'asesor_comercial', 'inversionista':'investor_account','marketplace':'perfil_marketing'}
+        rows = get_user_model().objects.select_related('perfil_pagador__empresa','asesor_comercial','perfilusuario',
+            'investor_account','perfil_marketing__empresa','product_access_profile').prefetch_related('groups').order_by('username','pk')
+        if q:
+            rows = rows.filter(Q(username__icontains=q)|Q(first_name__icontains=q)|Q(last_name__icontains=q)|
+                               Q(perfil_pagador__empresa__nombre__icontains=q)|Q(asesor_comercial__nombre__icontains=q))
+        role=request.GET.get('perfil','')
+        if role in roles:
+            rows=rows.filter(**{roles[role]+'__isnull':False})
+        elif role=='staff':
+            rows=rows.filter(is_staff=True)
+        state=request.GET.get('estado','')
+        if state in ('activa','inactiva'):
+            rows=rows.filter(is_active=state=='activa')
         ctx = dict(contexto('Usuarios'), q=q, page=Paginator(rows,20).get_page(request.GET.get('page')))
+        ctx.update(roles=(*roles,'staff'),cuentas=settings.ADMIN_CONSOLA_V2_CUENTAS)
+        for row in ctx['page']:
+            row.perfiles=profiles(row)
         if request.GET.get('cuenta','').isdigit() and request.GET['cuenta'].isascii() and len(request.GET['cuenta'])<19:
             subject = get_object_or_404(get_user_model(),pk=int(request.GET['cuenta']))
-            ctx['subject'] = subject
+            ctx.update(subject=subject,perfiles=profiles(subject),gestionar_clave=manageable(request.user,subject))
+            ctx['delegar']=ctx['gestionar_clave'] and request.user.has_perm('auth.change_permission') and any(request.user.has_perm(c) for c in permitted_grants(subject))
+            if request.user.has_perm('usuarios.view_perfilusuario'):
+                ctx['identificacion']=getattr(getattr(subject,'perfilusuario',None),'documento_identidad','')
+            from usuarios.models import SuspensionAcceso
+            ctx['reactivar'] = not subject.is_active and SuspensionAcceso.objects.filter(usuario=subject).exists() and manageable(request.user,subject,suspended=True)
+            if not ctx.get('identificacion') and request.user.has_perm('gestion_creditos.view_asesorcomercial'):
+                ctx['identificacion']=getattr(getattr(subject,'asesor_comercial',None),'cedula','')
             if request.user.has_perm('auth.view_permission') and not subject.is_superuser:
                 ctx['grants'] = sorted(subject.get_all_permissions())
             if request.user.has_perm('admin.view_logentry'):
                 from django.contrib.admin.models import LogEntry
                 from django.contrib.contenttypes.models import ContentType
                 ctx['events'] = LogEntry.objects.filter(content_type=ContentType.objects.get_for_model(subject),
-                    object_id=str(subject.pk)).order_by('-action_time').values('action_time','action_flag','user_id')[:20]
+                    object_id=str(subject.pk)).order_by('-action_time').values('action_time','action_flag','user_id','change_message')[:20]
     elif area == 'restricciones':
         exigir_gestor(request.user)
         rows = RestriccionEmpresa.objects.select_related('empresa').order_by('-inicio','-pk')

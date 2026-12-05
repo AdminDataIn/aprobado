@@ -1,7 +1,7 @@
 """Tabular, read-only projections. Each preview and its workbook use the same rows."""
 from dataclasses import dataclass, field
 from decimal import Decimal
-from django.db.models import Count, F, OuterRef, Subquery, Sum
+from django.db.models import Q, Count, F, OuterRef, Subquery, Sum
 from django.db.models.functions import TruncMonth
 from gestion_creditos.models import (Credito, CuotaAmortizacion, DetalleContablePago, Empresa,
                                      HistorialEstado, HistorialPago, OperacionTesoreriaLibranza)
@@ -130,11 +130,15 @@ def project(key, qs, since, cut, observed, user, *, company=None, product=None, 
                          'Hoja Recaudo contable de APROBADO-02: asientos de pagos exitosos por fecha de aplicación.',
                          {i:('asientos',ids[r['credito__numero_credito']]) for i,r in enumerate(rows)})
         if key=='flujos':
-            rows=bounded(apps.annotate(mes=TruncMonth('fecha_aplicacion',tzinfo=ZONA)).values('mes').annotate(n=Count('pk'),importe=Sum('monto_total_aplicado')).order_by('mes'))
+            rows=bounded(apps.annotate(mes=TruncMonth('fecha_aplicacion',tzinfo=ZONA)).values('mes').annotate(n=Count('pk'),importe=Sum('monto_total_aplicado'),
+                fallos=Count('pk',filter=~Q(monto_total_aplicado=F('capital_aplicado')+F('interes_aplicado')) |
+                    ~Q(capital_aplicado=F('capital_principal_aplicado')+F('comision_aplicada')+F('iva_aplicado'))),
+                **{k:Sum(v) for k,v in COMPONENTES.items()}).order_by('mes'))
             return Table(('Mes de aplicación','Asientos','Aplicado · COP'),[(r['mes'].strftime('%Y-%m'),r['n'],r['importe']) for r in rows],
                          'Meses con aplicaciones en Bogotá. No se interpolan meses sin observaciones.',
                          {i:('mes',r['mes'].date()) for i,r in enumerate(rows)},
-                         chart=dict(labels=[r['mes'].strftime('%Y-%m') for r in rows],values=[r['importe'] for r in rows]))
+                         chart=dict(labels=[r['mes'].strftime('%Y-%m') for r in rows],values=[r['importe'] for r in rows],
+                                    meses={r['mes'].strftime('%Y-%m'):dict(total=r['importe'],values=[r[k] for k in COMPONENTES],fallos=r['fallos']) for r in rows}))
         rows=bounded(apps.order_by('fecha_aplicacion','pk').values_list('pk','credito_id','pago_id','fecha_aplicacion','monto_total_aplicado',*COMPONENTES.values()))
         return Table(('Asiento','Crédito','Pago','Fecha aplicación · Bogotá','Aplicado','Principal','Interés','Comisión','IVA'),
                      [(a,c,p,dt.astimezone(ZONA).isoformat(),*vals) for a,c,p,dt,*vals in rows],'Importes en COP. Fecha de aplicación, no fecha valor.',

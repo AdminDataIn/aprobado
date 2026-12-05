@@ -1,6 +1,6 @@
 """Selectores de lectura. Los flujos nunca se filtran por el estado actual del credito."""
-from datetime import datetime, time
-from decimal import Decimal
+from datetime import date, datetime, time
+from decimal import InvalidOperation, Decimal
 
 from django.core.exceptions import ValidationError
 from django.db.models import Case, Count, F, IntegerField, Min, OuterRef, Q, Subquery, Sum, When
@@ -122,7 +122,58 @@ def resumen(creditos, corte, desde, observado):
                 puente_componentes=dict(total_menos_capital_e_interes=r_total,capital_menos_desglose=r_capital))
 
 
+def _saldo_plan_reemplazado(c, fecha):
+    """Caso acreditable: un único abono a capital desde originación y su plan vigente intacto."""
+    from gestion_creditos.credit_services import obtener_resumen_pagos_credito
+    from gestion_creditos.models import DetalleContablePago, HistorialPago
+    cambios=list(c.reestructuraciones.select_related('pago_relacionado').order_by('pk')[:2])
+    if len(cambios)!=1:
+        return None
+    event=cambios[0]
+    p=event.pago_relacionado
+    if (event.tipo_abono not in ('CAPITAL','CAPITAL_REDUCIR_PLAZO') or not p or p.credito_id!=c.pk or
+        p.estado!='EXITOSO' or not p.fecha_aplicacion or p.fecha_aplicacion.astimezone(ZONA).date()>fecha or event.fecha_reestructuracion.astimezone(ZONA).date()>fecha or
+        HistorialPago.objects.filter(credito=c,estado='EXITOSO').exclude(pk=p.pk).exists()):
+        return None
+    rows=list(DetalleContablePago.objects.filter(pago=p).values('credito_id','cuota_id','monto_total_aplicado',
+        'capital_aplicado','capital_principal_aplicado','interes_aplicado','comision_aplicada','iva_aplicado'))
+    if (not rows or any(r['credito_id']!=c.pk or r['cuota_id'] is not None or r['interes_aplicado']!=0 or
+         r['monto_total_aplicado']!=r['capital_aplicado'] or r['capital_aplicado']!=
+         r['capital_principal_aplicado']+r['comision_aplicada']+r['iva_aplicado'] for r in rows)
+         or DetalleContablePago.objects.filter(credito=c).exclude(pago=p).exists()):
+        return None
+    aplicado=sum(r['capital_aplicado'] for r in rows)
+    if (aplicado<=0 or not aplicado==event.monto_abonado==p.monto or
+        financiado_documentado(c)!=event.capital_pendiente_anterior or
+        event.capital_pendiente_anterior-aplicado!=event.capital_pendiente_nuevo):
+        return None
+    cuotas=list(c.tabla_amortizacion.order_by('numero_cuota'))
+    if not cuotas or any(q.pagada or q.monto_pagado or q.extincion_anticipada_id for q in cuotas):
+        return None
+    try:
+        snapshot=[(r['numero'],date.fromisoformat(r['fecha_vencimiento']),Decimal(str(r['capital'])),
+                   Decimal(str(r['interes'])),Decimal(str(r['cuota'])),Decimal(str(r['saldo_pendiente'])))
+                  for r in event.plan_nuevo['cuotas']]
+    except (ValueError,InvalidOperation,KeyError,TypeError):
+        return None
+    persisted=[(q.numero_cuota,q.fecha_vencimiento,q.capital_a_pagar,q.interes_a_pagar,q.valor_cuota,q.saldo_capital_pendiente) for q in cuotas]
+    if snapshot!=persisted or len(cuotas)!=event.plazo_restante_nuevo:
+        return None
+    restante=event.capital_pendiente_nuevo
+    for q in cuotas:
+        restante-=q.capital_a_pagar
+        if (q.capital_a_pagar<0 or q.interes_a_pagar<0 or restante<0 or q.saldo_capital_pendiente!=restante or
+                q.capital_a_pagar+q.interes_a_pagar!=q.valor_cuota):
+            return None
+    if restante or sum(q.valor_cuota for q in cuotas)!=event.saldo_pendiente_nuevo:
+        return None
+    actual=obtener_resumen_pagos_credito(c,exigir_traza_parcial=True)['capital_pendiente']
+    return actual if actual==event.capital_pendiente_nuevo==c.capital_pendiente else None
+
+
 def saldo_plan_conciliable(c, hoy, *, financiado, capital_plan, cuotas, cambios):
+    if cambios and c.linea=='LIBRANZA' and c.estado in ESTADOS_CARTERA and getattr(c,'detalle_libranza',None) and not c.detalle_libranza.es_prestador_servicios:
+        return _saldo_plan_reemplazado(c,hoy)
     if (not cambios and c.linea == 'LIBRANZA' and c.estado in ESTADOS_CARTERA
             and financiado is not None and financiado == capital_plan and c.plazo == cuotas):
         try:

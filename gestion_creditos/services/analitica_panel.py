@@ -12,8 +12,8 @@ from .reporte_sme import ZONA, fin_exclusivo
 from .reportes_v2 import project, Refinar
 
 SERIES = {
-    'flujos': ('Recaudo mensual', 'wallet'), 'colocacion': ('Aprobado con fecha de desembolso', 'bank'),
-    'solicitudes': ('Solicitudes recibidas', 'files'), 'empresas': ('Cartera por empresa', 'building'),
+    'flujos': ('Recaudo mensual', 'wallet'), 'colocacion': ('Colocación', 'bank'),
+    'solicitudes': ('Solicitudes', 'files'), 'empresas': ('Cartera por empresa', 'building'),
     'estados': ('Créditos por estado', 'layers'), 'vencimientos': ('Vencimiento de cuotas', 'chart'),
 }
 
@@ -40,13 +40,13 @@ def capital_con_plan(qs, fecha):
     total = abiertos.count()
     capital = None
     incluidos = 0
-    candidatos = abiertos.filter(linea='LIBRANZA',detalle_libranza__es_prestador_servicios=False).exclude(
-        Exists(ReestructuracionCredito.objects.filter(credito_id=OuterRef('pk')))
+    candidatos = abiertos.filter(linea='LIBRANZA',detalle_libranza__es_prestador_servicios=False).annotate(
+        reemplazado=Exists(ReestructuracionCredito.objects.filter(credito_id=OuterRef('pk')))
     ).select_related('detalle_libranza').annotate(n_plan=Count('tabla_amortizacion'),
                                                   capital_plan=Sum('tabla_amortizacion__capital_a_pagar'))
     for c in candidatos.iterator():
         saldo = saldo_plan_conciliable(c,fecha,financiado=financiado_documentado(c),
-                                      capital_plan=c.capital_plan,cuotas=c.n_plan,cambios=False)
+                                      capital_plan=c.capital_plan,cuotas=c.n_plan,cambios=c.reemplazado)
         if saldo is not None:
             capital = saldo if capital is None else capital + saldo
             incluidos += 1

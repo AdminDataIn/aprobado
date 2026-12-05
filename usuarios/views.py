@@ -260,6 +260,19 @@ class AsesorLoginView(LoginView):
         return context
 
 
+def _titular_de_enlace(token):
+    # Serialize consumption with administrative suspension/password rotation.
+    from django.contrib.auth import get_user_model
+    from django.core.exceptions import PermissionDenied
+    from .models import SuspensionAcceso
+    user = get_user_model().objects.select_for_update().get(pk=token.usuario_id)
+    token.refresh_from_db()
+    if not token.esta_vigente or SuspensionAcceso.objects.filter(usuario=user).exists():
+        raise PermissionDenied
+    return user
+
+
+@transaction.atomic
 def executive_activate_account_view(request, token):
     access_token = buscar_token_ejecutivo(token)
     if not access_token:
@@ -293,7 +306,7 @@ def executive_activate_account_view(request, token):
             'asesor': access_token.asesor,
         })
 
-    user = access_token.usuario
+    user = _titular_de_enlace(access_token) if request.method == 'POST' else access_token.usuario
     if request.method == 'POST':
         form = PagadorActivationForm(user, request.POST)
         if form.is_valid():
@@ -316,6 +329,7 @@ def executive_activate_account_view(request, token):
     })
 
 
+@transaction.atomic
 def pagador_activate_account_view(request, token):
     """
     Permite que el pagador defina su contrasena inicial mediante un enlace
@@ -353,7 +367,7 @@ def pagador_activate_account_view(request, token):
             'modo': 'activacion',
         })
 
-    user = access_token.usuario
+    user = _titular_de_enlace(access_token) if request.method == 'POST' else access_token.usuario
     if request.method == 'POST':
         form = PagadorActivationForm(user, request.POST)
         if form.is_valid():
@@ -401,6 +415,7 @@ def pagador_password_reset_request_view(request):
     return render(request, 'account/pagador/password_reset_request.html', {'form': form})
 
 
+@transaction.atomic
 def pagador_password_reset_confirm_view(request, token):
     """
     Permite redefinir la contrasena usando un token temporal de reset.
@@ -428,7 +443,7 @@ def pagador_password_reset_confirm_view(request, token):
             'permite_reenvio': False,
         })
 
-    user = access_token.usuario
+    user = _titular_de_enlace(access_token) if request.method == 'POST' else access_token.usuario
     if request.method == 'POST':
         form = PagadorActivationForm(user, request.POST)
         if form.is_valid():

@@ -6,6 +6,7 @@ from gestion_creditos.views.consola_v2 import console
 from gestion_creditos.views import originacion_v2 as orig
 from gestion_creditos.views import reportes_v2 as reports
 
+from gestion_creditos.views.cuentas_v2 import alta, permisos, password as account_password
 from gestion_creditos.views.gestion_interna_v2 import panel, restriccion_form
 
 company = 'empresas/<int:grupo>/'
@@ -26,6 +27,11 @@ urlpatterns += [path(route, panel, {'area':area}, name='v2-'+area) for route,are
     ('cartera/obligaciones/','obligaciones')]]
 
 urlpatterns += [
+    path('administracion/usuarios/<int:pk>/permisos/',permisos,name='v2-cuenta-permisos'),
+    path('administracion/usuarios/nueva/',alta,name='v2-cuenta-alta'),
+    path('administracion/usuarios/<int:pk>/suspender/',account_password,{'action':'suspender'},name='v2-cuenta-suspender'),
+    path('administracion/usuarios/<int:pk>/activar/',account_password,{'action':'activar'},name='v2-cuenta-activar'),
+    path('administracion/usuarios/<int:pk>/clave/',account_password,name='v2-cuenta-clave'),
     path('administracion/restricciones/nueva/', restriccion_form, name='v2-restriccion-nueva'),
     path('administracion/restricciones/<int:pk>/levantar/', restriccion_form, name='v2-restriccion-levantar'),
 ]
