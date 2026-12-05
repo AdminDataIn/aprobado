@@ -6,7 +6,7 @@ from gestion_creditos.views.consola_v2 import console
 from gestion_creditos.views import originacion_v2 as orig
 from gestion_creditos.views import reportes_v2 as reports
 
-from gestion_creditos.views.gestion_interna_v2 import panel
+from gestion_creditos.views.gestion_interna_v2 import panel, restriccion_form
 
 company = 'empresas/<int:grupo>/'
 credit = company + 'creditos/<int:credito>/'
@@ -24,6 +24,11 @@ urlpatterns = [
 urlpatterns += [path(route, panel, {'area':area}, name='v2-'+area) for route,area in [
     ('administracion/usuarios/','usuarios'), ('administracion/restricciones/','restricciones'),
     ('cartera/obligaciones/','obligaciones')]]
+
+urlpatterns += [
+    path('administracion/restricciones/nueva/', restriccion_form, name='v2-restriccion-nueva'),
+    path('administracion/restricciones/<int:pk>/levantar/', restriccion_form, name='v2-restriccion-levantar'),
+]
 
 from gestion_creditos.views.tesoreria_v2 import center, SECTIONS
 

@@ -1,9 +1,13 @@
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.http import HttpResponseBadRequest
 from django.shortcuts import render
 from django.utils import timezone
+from django.views.decorators.cache import never_cache
+from django.views.decorators.csrf import csrf_protect
+from django.views.decorators.http import require_http_methods
 
 from gestion_creditos.models import RestriccionEmpresa, AsesorComercial
 from gestion_creditos.services.dashboard_metrics import get_admin_obligaciones_context
@@ -27,7 +31,7 @@ def panel(request, area):
     elif area == 'restricciones':
         exigir_gestor(request.user)
         rows = RestriccionEmpresa.objects.select_related('empresa').order_by('-inicio','-pk')
-        ctx = dict(contexto('Restricciones empresariales'), now=timezone.now(), page=Paginator(rows,20).get_page(request.GET.get('page')))
+        ctx = dict(contexto('Restricciones empresariales'), now=timezone.now(), gestion=settings.ADMIN_CONSOLA_V2_RESTRICCIONES, page=Paginator(rows,20).get_page(request.GET.get('page')))
     else:
         from gestion_creditos.services.reporte_sme import cierre_solo_lectura
         with cierre_solo_lectura():
@@ -58,3 +62,37 @@ def panel(request, area):
             ctx['page'] = ctx['pagina_obligaciones']
             return render(request,'consola_v2/gestion_interna.html',dict(ctx,area=area))
     return render(request,'consola_v2/gestion_interna.html',dict(ctx,area=area))
+
+@never_cache
+@csrf_protect
+@require_http_methods(['GET','POST'])
+def restriccion_form(request, pk=None):
+    from django.core.exceptions import ValidationError
+    from django.http import Http404
+    from django.shortcuts import get_object_or_404, redirect
+    from gestion_creditos.admin_restricciones import LevantamientoForm, RestriccionForm
+    from gestion_creditos.services.restriccion_empresa import crear_restriccion, levantar_restriccion
+    from .indicadores_v1 import puede_consultar
+
+    if not (settings.ADMIN_CONSOLA_V2 and settings.ADMIN_CONSOLA_V2_RESTRICCIONES):
+        raise Http404
+    exigir_gestor(request.user)
+    if not puede_consultar(request.user):
+        raise PermissionDenied
+    registro = get_object_or_404(RestriccionEmpresa.objects.select_related('empresa'),pk=pk) if pk else None
+    cls = LevantamientoForm if registro else RestriccionForm
+    form = cls(request.POST if request.method=='POST' else None)
+    if request.method=='POST' and form.is_valid():
+        values = dict(form.cleaned_data)
+        try:
+            if registro:
+                levantar_restriccion(actor=request.user,restriccion_id=registro.pk,**values)
+            else:
+                empresa = values.pop('empresa')
+                crear_restriccion(actor=request.user,empresa_id=empresa.pk,**values)
+        except ValidationError as exc:
+            form.add_error(None,'; '.join(exc.messages))
+        else:
+            return redirect('gestion:v2-restricciones')
+    ctx = contexto('Levantar restricción' if registro else 'Crear restricción manual')
+    return render(request,'consola_v2/gestion_interna.html',dict(ctx,area='form',form=form,registro=registro))
