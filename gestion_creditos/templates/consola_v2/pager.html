@@ -1,0 +1,5 @@
+<nav class="folio" aria-label="Paginación"><strong>{{ pager.start }}–{{ pager.end }} de {{ pager.count }} registros</strong>
+<details><summary>{{ pager.size }} por página</summary><div>{% for n,url in pager.sizes %}<a href="{{ url }}" {% if n == pager.size %}aria-current="true"{% endif %}>{{ n }}</a>{% endfor %}</div></details>
+<div>{% if pager.previous %}<a href="{{ pager.first }}" aria-label="Primera página">«</a><a href="{{ pager.previous }}" aria-label="Anterior">‹</a>{% endif %}
+{% for n,url in pager.numbers %}{% if url %}<a href="{{ url }}" {% if n == pager.current %}aria-current="page"{% endif %}>{{ n }}</a>{% else %}<span>…</span>{% endif %}{% endfor %}
+{% if pager.next %}<a href="{{ pager.next }}" aria-label="Siguiente">›</a><a href="{{ pager.last }}" aria-label="Última página">»</a>{% endif %}</div></nav>

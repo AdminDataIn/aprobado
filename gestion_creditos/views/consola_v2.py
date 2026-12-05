@@ -1,5 +1,6 @@
 """Staging console: HTML presentation of the same authorized, read-only V1 selectors."""
 import json
+from collections import Counter
 from copy import copy
 from calendar import monthrange
 from datetime import date, datetime, timedelta
@@ -18,6 +19,7 @@ from gestion_creditos.services.breb_payments import usuario_puede_revisar_pago_b
 from gestion_creditos.services.indicadores_catalogo import catalogo
 from gestion_creditos.services.tesoreria_libranza import es_operador
 from gestion_creditos.services.reporte_sme import ZONA
+from gestion_creditos.templatetags.consola_lab import estado_indicador
 from .consola_acceso import API, BASE as ASSETS, private
 from .indicadores_v1 import indicadores
 from .reporte_sme import PERMISO
@@ -122,7 +124,11 @@ def console(request, nivel='resumen'):
         m=data['indicadores']
         defs=catalogo()
         ctx['categories']=[(name,[(defs[k],m[k]) for k in keys]) for name,keys in CATEGORIES.items()]
-        ctx['cards']=[(label,icon,m[k]) for k,label,icon in HEAD]
+        ctx['distribution']=sorted(Counter(v['estado'] for _,rows in ctx['categories'] for _,v in rows).items())
+        if nivel=='catalogo':
+            ctx['quality_chart']=dict(labels=[estado_indicador(k) for k,_ in ctx['distribution']],
+                                      values=[n for _,n in ctx['distribution']],unit='indicadores')
+        ctx['cards']=[(label,icon,m[k],defs[k]) for k,label,icon in HEAD]
         if nivel=='resumen':
             ctx['components']=[(label,m[k]['valor']) for k,label in COMP]
             ctx['chart']={'labels':[s for _,s in COMP],'values':[m[k]['valor'] for k,_ in COMP]}
@@ -140,6 +146,11 @@ def console(request, nivel='resumen'):
             ctx['comparison']=comparar_meses(flows.rows,since,cut,observed.astimezone(ZONA).date())
             plan,header=(m[k]['valor'] for k in ('cartera_plan','cartera_cabecera'))
             ctx['delta']=None if None in (plan,header) else Decimal(plan)-Decimal(header)
+            overdue=m['mora_contractual']
+            stock=m['cartera_plan']
+            if (plan is not None and Decimal(plan)>0 and overdue['valor'] is not None and
+                    stock['universo'] is not None and stock['universo']==stock['con_fuente']==overdue['universo']==overdue['con_fuente']):
+                ctx['vencido_pct']=Decimal(overdue['valor'])*100/Decimal(plan)
             ctx['groups']=[(label,data['puente_registros'][k]) for k,label in
                            [('igual','Coincidente'),('distinto','Importe distinto'),('sin_detalle','Sin detalle')]
                            if k in data['puente_registros']]

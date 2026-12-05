@@ -9,6 +9,8 @@ from django.contrib.admin.views.decorators import staff_member_required
 from django.core import signing
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
+from django.http import HttpResponseBadRequest
+from .consola_tablas import page_size,navigation
 from django.db import transaction
 from django.db.models import Count, Q, Sum
 from django.http import Http404, HttpResponseNotAllowed
@@ -197,4 +199,18 @@ def center(request,section='resumen',pk=None,action=None):
             ctx['recent']=acts.select_related('empresa')[:6]
         if can_breb:ctx['pending']=PagoBREB.objects.filter(estado='PENDIENTE_VERIFICACION').aggregate(n=Count('pk'),value=Sum('valor_reportado'))
         return present(request,None,{})
-    return present(request,None,{'page':Paginator(qs,15).get_page(request.GET.get('page')),'q':term})
+    try:
+        size=page_size(request.GET)
+    except ValueError:
+        return HttpResponseBadRequest('Tamaño de página no permitido.')
+    sort=request.GET.get('orden','')
+    field='nombre' if section=='agrupado' else 'pk' if section in ('actas','excedentes') else 'numero_credito'
+    if sort not in ('','asc','desc'): return HttpResponseBadRequest('Orden no permitido.')
+    if sort: qs=qs.order_by(('-' if sort=='desc' else '')+field,'pk')
+    page=Paginator(qs,size).get_page(request.GET.get('page'))
+    params={'q':term,'filas':size,'orden':sort}
+    order_query=request.GET.copy()
+    order_query['orden']='desc' if sort=='asc' else 'asc'
+    order_query.pop('page',None)
+    return present(request,None,{'page':page,'pager':navigation(page,params,'page',request.path),
+                                 'sort':sort,'sort_url':'?'+order_query.urlencode(),'q':term})

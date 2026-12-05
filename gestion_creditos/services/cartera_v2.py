@@ -25,7 +25,7 @@ def directory(qs, term, agreement, order):
         nombre=Coalesce(Subquery(Empresa.objects.filter(pk=OuterRef('grupo')).values('nombre')[:1]),Value('Sin empresa')),
         creditos=Count('pk'),abiertos=Count('pk',filter=active),
         conocidos=Count('saldo_pendiente',filter=active),cab=Sum('saldo_pendiente',filter=active))
-    return rows.order_by({'nombre':'nombre','creditos':'-creditos','id':'grupo'}[order],'grupo')
+    return rows.order_by({'nombre':'nombre','-nombre':'-nombre','creditos':'-creditos','-creditos':'creditos','id':'grupo'}[order],'grupo')
 
 def detail_batch(qs, keys, group, today, since, cutoff):
     # One query per fact table, even on a page of unrelated companies.

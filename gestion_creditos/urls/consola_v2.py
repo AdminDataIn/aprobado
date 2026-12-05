@@ -1,7 +1,7 @@
 """Mount administrative writers independently of the consultation console."""
 from django.conf import settings
 from django.urls import path
-from gestion_creditos.views.cartera_v2 import workspace
+from gestion_creditos.views.cartera_v2 import workspace, find_holder
 from gestion_creditos.views.consola_v2 import console
 from gestion_creditos.views import originacion_v2 as orig
 from gestion_creditos.views import reportes_v2 as reports
@@ -25,6 +25,7 @@ urlpatterns += [path('tesoreria/'+('' if s=='resumen' else s+'/'),center,{'secti
 urlpatterns += [path('tesoreria/'+s+'/<int:pk>/',center,{'section':s},name='v2t-'+n)
                 for s,n in [('individual','pago'),('agrupado','grupo'),('cancelaciones','cancelar'),('actas','acta'),('breb','reporte')]]
 urlpatterns += [
+    path('cartera/buscar/', find_holder, name='v2c-buscar'),
     path('reportes/buscar/<slug:kind>/', reports.lookup, name='v2r-lookup'),
     path('reportes/', reports.center, name='v2r-home'),
     path('reportes/<slug:section>/', reports.center, name='v2r-section'),

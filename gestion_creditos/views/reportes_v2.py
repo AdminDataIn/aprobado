@@ -28,6 +28,8 @@ from .consola_acceso import BASE as ASSETS, private
 from .consola_v2 import BASE
 from .reporte_sme import PERMISO, adjunto
 
+from .consola_tablas import navigation, page_size
+
 HOME=BASE+'reportes/'
 PRODUCTS=dict([*Credito.LineaCredito.choices,('PRESTADORES','Prestadores')])
 MISSING='Sin dato'
@@ -157,7 +159,7 @@ def center(request,section='financieros',download=False):
             if section=='centrales':
                 sme(request,ctx)
                 return respond()
-            if set(q)-{'producto','desde','corte','empresa','credito','informe','pagina','cohorte',*(['revision'] if download else [])} or any(len(q.getlist(k))!=1 for k in q):
+            if set(q)-{'producto','desde','corte','empresa','credito','informe','pagina','filas','orden','cohorte',*(['revision'] if download else [])} or any(len(q.getlist(k))!=1 for k in q):
                 raise ValueError
             observed=timezone.now()
             today=observed.astimezone(ZONA).date()
@@ -206,9 +208,28 @@ def center(request,section='financieros',download=False):
                 labels=[('Informe',menu[key]),('Producto',PRODUCTS.get(product,'Todos')),('Corte Bogotá',cut),('Desde',since or 'Todo'),
                         ('Empresa ID',company or 'Todas'),('Crédito ID',credit or 'Todos'),('Cohorte',cohort or 'Todas')]
                 return adjunto(workbook(table,user,labels),f'ADMIN_{key}_{cut}_NO_REMITIR.xlsx')
-            page=Paginator(table.rows,30).page(integer(q.get('pagina','1')))
-            start=(page.number-1)*30
-            rows=[(r,rowlink(table.links[i],common) if i in table.links else None) for i,r in enumerate(page,start)]
+            money_start={'asientos':4,'recaudo':1}.get(key)
+            indexes=list(range(len(table.rows)))
+            order=q.get('orden','')
+            allowed={f'{sign}{i}' for sign in ('','-') for i in range(len(table.columns))} if money_start else set()
+            if order and order not in allowed: raise ValueError
+            if order:
+                col=int(order.lstrip('-'))
+                known=[i for i in indexes if table.rows[i][col] is not None]
+                indexes=sorted(known,key=lambda i:table.rows[i][col],reverse=order.startswith('-'))+[
+                    i for i in indexes if table.rows[i][col] is None]
+            size=page_size(q)
+            page=Paginator(indexes,size).page(integer(q.get('pagina','1')))
+            nav={**focus,'filas':size,'orden':order}
+            ctx['pager']=navigation(page,nav,'pagina',pageurl)
+            ctx['columns']=[(h,url(pageurl,nav,orden='-'+str(i) if order==str(i) else str(i)) if money_start else None,
+                             'ascending' if order==str(i) else 'descending' if order=='-'+str(i) else '',
+                             money_start is not None and i>=money_start) for i,h in enumerate(table.columns)]
+            ctx['money_start']=money_start
+            if money_start and table.rows:
+                ctx['totals']=[sum((r[i] for r in table.rows),Decimal(0)) if all(r[i] is not None for r in table.rows) else None
+                               for i in range(money_start,len(table.columns))]
+            rows=[(table.rows[i],rowlink(table.links[i],common) if i in table.links else None) for i in page]
             ctx.update(table=table,rows=rows,page=page,
                        prev=url(pageurl,focus,pagina=page.number-1) if page.has_previous() else None,
                        nxt=url(pageurl,focus,pagina=page.number+1) if page.has_next() else None,

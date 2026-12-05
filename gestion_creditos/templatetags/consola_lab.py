@@ -11,6 +11,22 @@ def estado_indicador(value):
             'PENDIENTE_RATIFICACION':'Por ratificar'}.get(value, 'Por revisar')
 
 @register.filter
+def report_icon(key):
+    return {'asientos':'layers','recaudo':'wallet','indicadores':'chart','obligaciones':'files',
+            'colocacion':'bank','empresas':'building','pagos':'wallet','actas':'files'}.get(key,'panels')
+
+
+@register.filter
+def methodology(key):
+    return {'REPRODUCIDO':'El valor se reproduce desde la fuente indicada. No acredita conciliación.',
+            'NO_CONCILIADO':'Hay diferencias pendientes de conciliación entre fuentes.',
+            'PARCIAL':'La evidencia no permite acreditar el indicador completo.',
+            'NO_DISPONIBLE':'Sin fuente suficiente; no equivale a cero.',
+            'CONCILIADO':'Cuadre acreditado para las fuentes y el alcance indicados.',
+            'PENDIENTE_RATIFICACION':'La definición requiere ratificación.'}.get(key,'Clasificación pendiente.')
+
+
+@register.filter
 def cop(value):
     if value is None or value == '':
         return 'No disponible'

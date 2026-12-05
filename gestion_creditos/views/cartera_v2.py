@@ -1,10 +1,20 @@
 """Private staging workspaces. GET only; all financial reads share one read-only snapshot."""
 from datetime import date
+import secrets
+import time
+from django.conf import settings
+from django.core.exceptions import PermissionDenied
+from django.http import HttpResponseBadRequest, HttpResponseRedirect
+from django.views.decorators.http import require_POST
+from django.views.decorators.cache import never_cache
+from django.views.decorators.debug import sensitive_post_parameters
+from .indicadores_v1 import puede_consultar
+from .consola_tablas import navigation,page_size
 from urllib.parse import urlencode
 
 from django.core.paginator import Paginator, EmptyPage
 from django.db import transaction
-from django.db.models import Q,F,Sum,Count
+from django.db.models import Q,F,Sum,Count,Min
 from django.http import Http404
 from django.shortcuts import get_object_or_404,render
 from django.urls import reverse
@@ -28,8 +38,8 @@ COMPANY={'creditos':'Créditos','indicadores':'Indicadores','pendientes':'Cuotas
 FILE={'resumen':'Resumen','cuotas':'Plan y cuotas','pagos':'Pagos y aplicaciones',
       'documentos':'Documentación','historial':'Historial','conciliacion':'Conciliaciones'}
 PERIOD=('producto','desde','corte')
-DKEYS=('q','orden','convenio','pe')
-PKEYS=('buscar','empresa','estado','orden_c','pc')
+DKEYS=('filas','q','orden','convenio','pe')
+PKEYS=('seleccion','filas','buscar','empresa','estado','orden_c','pc')
 ALLOWED=set(PERIOD+DKEYS+PKEYS+('tab','pagina','origen','de','pp','pa','pq'))
 def url(path,args):
     query=urlencode({k:v for k,v in args.items() if v not in ('',None)})
@@ -40,13 +50,14 @@ def clean(query,today):
         raise ValueError
     p={k:v.strip() for k,v in query.items() if v.strip()}
     rules={'producto':[*Credito.LineaCredito.values,'PRESTADORES'],'estado':Credito.EstadoCredito.values,
-           'orden':['nombre','creditos','id'],'orden_c':['id','reciente','numero'],
+           'orden':['nombre','-nombre','creditos','-creditos','id'],'orden_c':['id','reciente','numero','-numero','saldo','-saldo','estado','-estado'],
            'convenio':['activo','inactivo'],'origen':['cartera','empresas'],'de':['plan','pagos']}
     if any(k in p and p[k] not in values for k,values in rules.items()):raise ValueError
     if any(len(p.get(k,''))>80 for k in ('q','buscar')):raise ValueError
     for k in ('empresa','pe','pc','pagina','pp','pa','pq'):
         if k in p and (not p[k].isascii() or not p[k].isdigit() or len(p[k])>10 or (k!='empresa' and int(p[k])<1)):
             raise ValueError
+    page_size(p)
     cut=date.fromisoformat(p['corte']) if 'corte' in p else today
     since=date.fromisoformat(p['desde']) if 'desde' in p else None
     if cut>today or since and since>cut:raise ValueError
@@ -54,16 +65,75 @@ def clean(query,today):
 
 def data_page(ctx, qs, p, key, path):
     n=int(p.get(key,1))
-    page=Paginator(qs,SIZE).page(n)
+    page=Paginator(qs,page_size(p)).page(n)
+    ctx['pager']=navigation(page,p,key,path)
     ctx['prev']=url(path,{**p,key:n-1}) if page.has_previous() else None
     ctx['next']=url(path,{**p,key:n+1}) if page.has_next() else None
     ctx.update(page=n,pages=page.paginator.num_pages,total=page.paginator.count)
     return list(page.object_list)
 
+def person(c,identity):
+    detail=c.detalle
+    product='Prestadores' if getattr(detail,'es_prestador_servicios',False) else c.get_linea_display()
+    name=(c.nombre_cliente if detail else c.usuario.get_full_name()) or 'Titular sin nombre registrado'
+    dtype=getattr(getattr(detail,'vinculo_laboral',detail),'tipo_documento','') if identity else ''
+    return dict(holder=name,initials=''.join(x[0] for x in name.split()[:2]),product=product,
+                doc_type=dtype,doc_number=c.cliente_documento if identity else '')
+
+
+@never_cache
+@require_POST
+@sensitive_post_parameters('termino')
+def find_holder(request):
+    if not settings.ADMIN_CONSOLA_V2: raise Http404
+    if not request.user.is_authenticated or not puede_consultar(request.user): raise PermissionDenied
+    if settings.SESSION_ENGINE == 'django.contrib.sessions.backends.signed_cookies': raise PermissionDenied
+    term=request.POST.get('termino','').strip()
+    if len(term)>80: return HttpResponseBadRequest('Búsqueda demasiado extensa.')
+    params={k:request.POST[k] for k in (*PERIOD,'estado','empresa','orden_c','filas') if request.POST.get(k)}
+    if term:
+        token=secrets.token_urlsafe(16)
+        history=request.session.get('cartera_consultas',{})
+        now=time.time()
+        history={k:v for k,v in list(history.items())[-7:] if v[0]>now}
+        history[token]=[now+900,term]
+        request.session['cartera_consultas']=history
+        params['seleccion']=token
+    return HttpResponseRedirect(url(BASE+'cartera/',params))
+
+
+def narrow(qs,term,identity):
+    search=Q(numero_credito__icontains=term)|Q(grupo__in=Empresa.objects.filter(nombre__icontains=term).values('pk'))
+    if identity:
+        search|=Q(detalle_libranza__cedula=term)|Q(detalle_emprendimiento__numero_cedula=term)|Q(detalle_adelanto_nomina__vinculo_laboral__documento_empleado=term)
+    words=Q()
+    for w in term.split():
+        words &= (Q(detalle_libranza__nombres__icontains=w)|Q(detalle_libranza__apellidos__icontains=w)|
+                  Q(detalle_emprendimiento__nombre__icontains=w)|Q(detalle_adelanto_nomina__vinculo_laboral__nombre_empleado__icontains=w)|
+                  Q(usuario__first_name__icontains=w)|Q(usuario__last_name__icontains=w))
+    return qs.filter(search|words)
+
+
 def credit_rows(ctx,qs,p,key,path,now,since):
-    items=qs.values('id','numero_credito','grupo','estado','capital_pendiente','saldo_pendiente').order_by(
-        {'id':'id','reciente':'-id','numero':'numero_credito'}[p.get('orden_c','id')],'id')
-    rows=data_page(ctx,items,p,key,path)
+    sorts={'id':'id','reciente':'-id','numero':'numero_credito','-numero':'-numero_credito',
+           'saldo':'saldo_pendiente','-saldo':'-saldo_pendiente','estado':'estado','-estado':'-estado'}
+    current=p.get('orden_c','id')
+    ctx['sorts']={k:url(path,{**p,key:1,'orden_c':'-'+k if current==k else k}) for k in ('numero','saldo','estado')}
+    items=qs.select_related('usuario','detalle_libranza','detalle_emprendimiento',
+                            'detalle_adelanto_nomina__vinculo_laboral').order_by(sorts[current],'pk')
+    fields=['pk','linea','numero_credito','estado','capital_pendiente','saldo_pendiente','usuario__first_name',
+            'usuario__last_name','usuario__username','detalle_libranza__nombres','detalle_libranza__apellidos',
+            'detalle_libranza__es_prestador_servicios','detalle_emprendimiento__nombre',
+            'detalle_adelanto_nomina__vinculo_laboral__nombre_empleado']
+    if ctx['identity']:
+        fields.extend(('detalle_libranza__cedula','detalle_libranza__tipo_documento','detalle_emprendimiento__numero_cedula',
+                       'detalle_adelanto_nomina__vinculo_laboral__documento_empleado','detalle_adelanto_nomina__vinculo_laboral__tipo_documento'))
+    items=items.only(*fields)
+    rows=[]
+    for c in data_page(ctx,items,p,key,path):
+        r={k:getattr(c,k) for k in ('id','numero_credito','grupo','estado','capital_pendiente','saldo_pendiente')}
+        r.update(person(c,ctx['identity']))
+        rows.append(r)
     projection.enrich(rows,qs,group=False,today=now.astimezone(ZONA).date(),since=since,cutoff=now)
     for r in rows:
         r['estado_label']=Credito.EstadoCredito(r['estado']).label if r['estado'] in Credito.EstadoCredito.values else 'Sin clasificar'
@@ -129,6 +199,7 @@ def workspace(request,kind,grupo=None,credito=None,cuota=None):
     ctx['crumbs']=[('Resumen',ctx['home'])]
     try:
         with cierre_solo_lectura():
+            ctx['identity']=request.user.has_perm('gestion_creditos.view_identity_documents')
             ctx['ops']=operations(request.user)[0]
             qs=universo(p.get('producto'))
             pays=request.user.has_perm('usuarios.view_perfilpagador')
@@ -137,11 +208,19 @@ def workspace(request,kind,grupo=None,credito=None,cuota=None):
                 rows=data_page(ctx,projection.directory(qs,p.get('q',''),p.get('convenio'),p.get('orden','nombre')),p,'pe',request.path)
                 projection.enrich(rows,qs,group=True,today=today,since=since,cutoff=now,payers=pays)
                 for r in rows:r['url']=url(BASE+f"empresas/{r['grupo'] or 0}/",{**baseline,'origen':'empresas'})
+                ctx['company_name_sort']=url(request.path,{**p,'pe':1,'orden':'-nombre' if p.get('orden','nombre')=='nombre' else 'nombre'})
+                ctx['company_count_sort']=url(request.path,{**p,'pe':1,'orden':'-creditos' if p.get('orden')=='creditos' else 'creditos'})
                 ctx['rows']=rows
             elif kind=='cartera':
                 ctx['crumbs'].append(('Cartera',ctx['portfolio']))
                 if 'empresa' in p:qs=qs.filter(grupo=int(p['empresa']) or None)
                 if 'estado' in p:qs=qs.filter(estado=p['estado'])
+                if 'seleccion' in p:
+                    record=request.session.get('cartera_consultas',{}).get(p['seleccion'])
+                    if not record or record[0]<time.time():
+                        ctx['error']='La búsqueda privada caducó. Inicia una nueva consulta.';return response(400)
+                    qs=narrow(qs,record[1],ctx['identity'])
+                    ctx['term']=record[1]
                 if 'buscar' in p:
                     search=Q(numero_credito__icontains=p['buscar'])
                     if p['buscar'].isascii() and p['buscar'].isdigit() and len(p['buscar'])<19:search|=Q(pk=int(p['buscar']))
@@ -179,8 +258,14 @@ def workspace(request,kind,grupo=None,credito=None,cuota=None):
                     if org and es_operador(request.user):
                         ctx['grouped']=reverse('gestion:v2t-grupo',args=[grupo])
                 else:
-                    c=get_object_or_404(scoped.select_related('detalle_libranza','detalle_adelanto_nomina__vinculo_laboral'),pk=credito)
+                    c=get_object_or_404(scoped.select_related('usuario','detalle_emprendimiento','detalle_libranza','detalle_adelanto_nomina__vinculo_laboral'),pk=credito)
                     exigir_acceso_credito(request.user,c)
+                    ctx.update(person(c,ctx['identity']))
+                    open_due=Q(pagada=False,res__gt=0)
+                    ctx['schedule']=c.tabla_amortizacion.annotate(res=RESIDUO).aggregate(
+                        total=Count('pk'),pending=Count('pk',filter=open_due),
+                        overdue=Count('pk',filter=open_due & Q(fecha_vencimiento__lt=today)),
+                        upcoming=Min('fecha_vencimiento',filter=open_due & Q(fecha_vencimiento__gte=today)))
                     ctx.update(title=c.numero_credito,credit=c,company=orgname)
                     ctx['crumbs'].append((c.numero_credito,url(file,baseline)))
                     ctx['tabs']=[(key,label,url(file,{**baseline,'tab':key})) for key,label in FILE.items()]
@@ -203,7 +288,7 @@ def workspace(request,kind,grupo=None,credito=None,cuota=None):
                         ctx['older']=url(file,{**p,'pa':ep.next_page_number()}) if ep.has_next() else None
                         ctx['newer']=url(file,{**p,'pa':ep.previous_page_number()}) if ep.has_previous() else None
                     elif tab=='documentos':
-                        ctx['rows']=data_page(ctx,HistorialPago.objects.filter(credito=c).exclude(comprobante='').exclude(comprobante=None).order_by('-pk').values('pk'),p,'pagina',request.path)
+                        ctx['rows']=data_page(ctx,HistorialPago.objects.filter(credito=c).exclude(comprobante='').exclude(comprobante=None).order_by('-pk').values('pk','fecha_pago'),p,'pagina',request.path)
                         if request.user.has_perm('gestion_creditos.view_identity_documents'):
                             ctx['docs']=reverse('gestion:credito_documentacion',args=[c.pk])
                     elif tab=='historial':

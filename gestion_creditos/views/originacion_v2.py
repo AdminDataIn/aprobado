@@ -30,6 +30,7 @@ from gestion_creditos.services.indicadores_v1 import universo
 from gestion_creditos.services.reporte_sme import cierre_solo_lectura
 from .consola_acceso import BASE as ASSETS, private, operaciones_habilitadas
 from .consola_v2 import BASE
+from .consola_tablas import navigation, page_size
 from .indicadores_v1 import puede_consultar
 
 L, P = 'libranza', 'prestadores'
@@ -67,12 +68,13 @@ def link(path, params, **update):
 
 
 def filters(query, allowed):
-    keys = {'q','producto','empresa','estado','desde','hasta','etapa','orden','pagina','tab'}
+    keys = {'q','producto','empresa','estado','desde','hasta','etapa','orden','pagina','filas','tab'}
     if set(query)-keys or any(len(v)!=1 for _,v in query.lists()):
         raise ValueError
     p = {k:v.strip() for k,v in query.items() if v.strip()}
+    page_size(p)
     states = {k for prod in allowed for k in LABELS[prod]}
-    for key, choices in [('producto',allowed),('estado',states),('etapa',STAGES),('tab',TABS),('orden',('atencion','reciente','antigua','numero'))]:
+    for key, choices in [('producto',allowed),('estado',states),('etapa',STAGES),('tab',TABS),('orden',('atencion','reciente','antigua','numero','-numero','importe','-importe'))]:
         if key in p and p[key] not in choices:
             raise ValueError
     for k in ('empresa','pagina'):
@@ -138,12 +140,14 @@ def listing(p, allowed):
     if not selects:
         raise PermissionDenied
     combined=selects[0].union(*selects[1:],all=True) if len(selects)>1 else selects[0]
-    order={'antigua':['fecha'],'numero':['ref'],'reciente':['-fecha']}.get(p.get('orden'),['prior','-fecha'])
+    order={'antigua':['fecha'],'numero':['ref'],'-numero':['-ref'],'importe':['importe'],'-importe':['-importe'],'reciente':['-fecha']}.get(p.get('orden'),['prior','-fecha'])
     rows=combined.order_by(*order,'tipo','ident')
-    page=Paginator(rows,15).page(p.get('pagina',1))
+    page=Paginator(rows,page_size(p)).page(p.get('pagina',1))
     items=[(PRODUCTS[prod],ref,org,LABELS[prod].get(state,state),dt,amount,link(f'{HOME}{prod}/{pk}/',p))
            for pk,prod,ref,org,state,dt,amount,_ in page]
-    return dict(items=items,page=page,companies=sorted(companies.items(),key=lambda v:v[1]),
+    return dict(items=items,page=page,pager=navigation(page,p,'pagina',HOME),
+        order_ref=link(HOME,p,orden='-numero' if p.get('orden')=='numero' else 'numero',pagina=None),
+        order_amount=link(HOME,p,orden='importe' if p.get('orden')=='-importe' else '-importe',pagina=None),companies=sorted(companies.items(),key=lambda v:v[1]),
         stages=[(k,cfg[0],totals[k],link(HOME,p,etapa=k,pagina=None)) for k,cfg in STAGES.items()],
         prev=link(HOME,p,pagina=page.previous_page_number()) if page.has_previous() else None,
         nxt=link(HOME,p,pagina=page.next_page_number()) if page.has_next() else None)
