@@ -1,9 +1,9 @@
 import htmx from 'htmx.org';
-import {Chart,LineController,LineElement,PointElement,BarController,BarElement,CategoryScale,LinearScale,Tooltip,DoughnutController,ArcElement,Legend} from 'chart.js';
+import {Chart,Filler,LineController,LineElement,PointElement,BarController,BarElement,CategoryScale,LinearScale,Tooltip,DoughnutController,ArcElement,Legend} from 'chart.js';
 import './shell';
 import {paintMap} from './territorio';
 
-Chart.register(LineController,LineElement,PointElement,BarController,BarElement,CategoryScale,LinearScale,Tooltip,DoughnutController,ArcElement,Legend);
+Chart.register(Filler,LineController,LineElement,PointElement,BarController,BarElement,CategoryScale,LinearScale,Tooltip,DoughnutController,ArcElement,Legend);
 Chart.defaults.plugins.legend.display=false;
 const pesos=new Intl.NumberFormat('es-CO',{style:'currency',currency:'COP',currencyDisplay:'code'});
 htmx.config.allowEval=false;
@@ -17,7 +17,7 @@ Chart.defaults.borderColor='#e0e8ed';
 let update=false;
 const motion=()=>matchMedia('(prefers-reduced-motion: reduce)').matches?false:{duration:update?520:1020};
 let chart,trend,periodKey,frame;
-const palette=['#145da8','#178477','#ae711e','#795fa7'];
+const palette=['#1464c0','#047b68','#aa590a','#8048ad'];
 const payload=id=>JSON.parse(document.getElementById(id)?.textContent || '{}');
 function schedule(){cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>sync());}
 const monthFormat=['long','short'].map(month=>new Intl.DateTimeFormat('es-CO',{month,timeZone:'UTC'}));
@@ -26,6 +26,23 @@ function monthName(key,short=false){
  const label=monthFormat[Number(short)].format(new Date(key+'-01T00:00:00Z'));
  return label[0].toUpperCase()+label.slice(1)+' '+key.slice(0,4);
 }
+function wrapLabel(value){
+ const lines=[''];for(const word of String(value).split(/\s+/)){const i=lines.length-1;if(lines[i]&&lines[i].length+word.length>22)lines.push(word);else lines[i]+=(lines[i]?' ':'')+word}
+ return lines;
+}
+document.addEventListener('click',event=>{
+ const trigger=event.target.closest('[data-series-open]'),delta=event.target.closest('#series-values [data-delta]');
+ if(!trigger&&!delta)return;
+ const dialog=document.querySelector('#series-values');
+ if(!dialog)return;
+ const rows=Array.from(dialog.querySelectorAll('tbody tr')),count=Math.ceil(rows.length/10);
+ const page=trigger?0:Math.max(0,Math.min(count-1,Number(dialog.dataset.page)+Number(delta.dataset.delta)));
+ rows.forEach((row,i)=>row.hidden=Math.floor(i/10)!==page);
+ dialog.dataset.page=page;
+ dialog.querySelector('[role=status]').textContent='Página '+(page+1)+' de '+count;
+ dialog.querySelector('[data-delta="-1"]').disabled=page===0;dialog.querySelector('[data-delta="1"]').disabled=page>=count-1;
+ if(trigger){dialog.addEventListener('close',()=>trigger.focus(),{once:true});dialog.showModal()}
+});
 function chooseMonth(value){const select=document.getElementById('collection-period');if(select&&[...select.options].some(o=>o.value===value)){select.value=value;schedule()}}
 document.addEventListener('change',e=>{if(e.target.id==='collection-period')schedule()});
 const compact=document.querySelector('#compact');
@@ -75,12 +92,16 @@ function sync(force=false){
     const scales={y:{beginAtZero:true,title:{display:true,text:unit},ticks:{maxTicksLimit:5,callback:v=>Intl.NumberFormat('es-CO',{notation:'compact'}).format(v)}},x:{grid:{display:false}}};
     const stacked=series.key==='flujos', months=payload('collection-months');
     if(['flujos','colocacion','solicitudes'].includes(series.key)){
-      scales.x.ticks={callback:function(i){return monthName(series.labels[i],this.chart.width<560)+(series.partial?.[i]?' *':'')}};
+      scales.x.ticks={callback:function(i){return monthName(series.labels[i],true)+(series.partial?.[i]?' *':'')}};
     }
     if(stacked){datasets.splice(0,datasets.length,...payload('composition-data').labels.map((label,i)=>({label,data:series.labels.map(m=>months[m]?.values[i]??null),backgroundColor:palette[i],maxBarThickness:48})));scales.x.stacked=scales.y.stacked=true;}
     if(secondary.length){datasets.push({type:'line',label:'Créditos',data:secondary,yAxisID:'count',order:-1,borderColor:'#c27b22',pointRadius:3,spanGaps:false});
       scales.count={position:'right',beginAtZero:true,title:{display:true,text:'Créditos'},ticks:{precision:0},grid:{drawOnChartArea:false}};}
-    trend=new Chart(flow,{type:'bar',data:{labels,datasets},options:{responsive:true,maintainAspectRatio:false,animation:motion(),scales,interaction:{mode:"index",intersect:false},onClick:(_,items)=>{if(stacked&&items.length)chooseMonth(series.labels[items[0].index])},
+    const horizontal=['empresas','estados'].includes(series.key);
+    if(horizontal){scales.x=scales.y;scales.y={grid:{display:false},ticks:{autoSkip:false,callback:function(i){return wrapLabel(this.getLabelForValue(i))}}};flow.parentElement.classList.add('ranking-chart')}
+    const area=series.key==='solicitudes';
+    if(area)Object.assign(datasets[0],{fill:'origin',borderColor:'#087e75',backgroundColor:'rgba(8,126,117,.20)',pointRadius:4,spanGaps:false,tension:0});
+    trend=new Chart(flow,{type:area?'line':'bar',data:{labels,datasets},options:{indexAxis:horizontal?'y':'x',responsive:true,maintainAspectRatio:false,animation:motion(),scales,interaction:{mode:"index",intersect:false},onClick:(_,items)=>{const index=items[0]?.index;if(index==null)return;if(stacked)chooseMonth(series.labels[index]);else if(series.links?.[index])location.assign(series.links[index])},
       plugins:{legend:{display:stacked||!!secondary.length,labels:{usePointStyle:true,pointStyle:'circle'}},tooltip:{callbacks:{label:i=>i.dataset.label+': '+fmt(i.raw,i.dataset.yAxisID==='count'?'créditos':unit),footer:items=>{const m=stacked&&months[series.labels[items[0]?.dataIndex]];return !m?'':m.partes?'Total aplicado: '+pesos.format(m.total):'Diferencia de conciliación: '+(m.residual==null?'Sin dato':pesos.format(m.residual))}}}}}});
   }
   if(selected==='reportes'){
@@ -112,7 +133,7 @@ function sync(force=false){
     options:{indexAxis:'y',animation:motion(),responsive:true,maintainAspectRatio:false,
     plugins:{tooltip:{callbacks:{label:x=>unit?Intl.NumberFormat('es-CO').format(x.raw)+' '+unit:new Intl.NumberFormat('es-CO',{style:'currency',currency:'COP'}).format(x.raw)}}},
     scales:{x:{beginAtZero:true,ticks:{maxTicksLimit:5,callback:v=>Intl.NumberFormat('es-CO',{notation:'compact'}).format(v)}},
-            y:{grid:{display:false}}}}});
+            y:{grid:{display:false},ticks:{autoSkip:false,callback:function(i){return wrapLabel(this.getLabelForValue(i))}}}}}});
 }
 document.addEventListener('htmx:beforeCleanupElement',e=>{
  for(const c of [chart,trend])if(c?.canvas && e.detail.elt.contains(c.canvas))c.destroy();

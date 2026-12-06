@@ -1,5 +1,5 @@
 """Private staging workspaces. GET only; all financial reads share one read-only snapshot."""
-from datetime import date
+from datetime import date, datetime
 import secrets
 import time
 from django.conf import settings
@@ -26,7 +26,8 @@ from gestion_creditos.models import (Credito,Empresa,CuotaAmortizacion,DetalleCo
     HistorialPago,HistorialEstado,OperacionTesoreriaLibranza as Acta,ReestructuracionCredito)
 from gestion_creditos.services import cartera_v2 as projection
 from gestion_creditos.services.indicadores_v1 import universo,puente,resumen,periodo,RESIDUO
-from gestion_creditos.services.reporte_sme import ZONA,cierre_solo_lectura
+from gestion_creditos.services.reporte_sme import ZONA,cierre_solo_lectura,fin_exclusivo
+from gestion_creditos.services.dashboard_metrics import ESTADOS_CARTERA
 from gestion_creditos.services.documentos_privados import exigir_acceso_credito
 from gestion_creditos.services.tesoreria_libranza import es_operador
 from .consola_acceso import BASE as ASSETS,private
@@ -39,8 +40,9 @@ FILE={'resumen':'Resumen','cuotas':'Plan y cuotas','pagos':'Pagos y aplicaciones
       'documentos':'Documentación','historial':'Historial','conciliacion':'Conciliaciones'}
 PERIOD=('producto','desde','corte')
 DKEYS=('filas','q','orden','convenio','pe')
-PKEYS=('seleccion','filas','buscar','empresa','estado','orden_c','pc')
-ALLOWED=set(PERIOD+DKEYS+PKEYS+('tab','pagina','origen','de','pp','pa','pq'))
+INTERVALOS=('col_desde','col_hasta','recaudo_hasta','observado')
+PKEYS=INTERVALOS+('seleccion','filas','buscar','empresa','estado','orden_c','pc')
+ALLOWED=set(PERIOD+DKEYS+PKEYS+('tab','pagina','origen','de','pp','pa','pq','exportar'))
 def url(path,args):
     query=urlencode({k:v for k,v in args.items() if v not in ('',None)})
     return path+('?' + query if query else '')
@@ -49,7 +51,7 @@ def clean(query,today):
     if set(query)-ALLOWED or any(len(query.getlist(k))!=1 for k in query):
         raise ValueError
     p={k:v.strip() for k,v in query.items() if v.strip()}
-    rules={'producto':[*Credito.LineaCredito.values,'PRESTADORES'],'estado':Credito.EstadoCredito.values,
+    rules={'producto':[*Credito.LineaCredito.values,'PRESTADORES'],'estado':['TODOS',*Credito.EstadoCredito.values], 'exportar':['xlsx'],
            'orden':['nombre','-nombre','creditos','-creditos','id'],'orden_c':['id','reciente','numero','-numero','saldo','-saldo','estado','-estado'],
            'convenio':['activo','inactivo'],'origen':['cartera','empresas'],'de':['plan','pagos']}
     if any(k in p and p[k] not in values for k,values in rules.items()):raise ValueError
@@ -61,6 +63,13 @@ def clean(query,today):
     cut=date.fromisoformat(p['corte']) if 'corte' in p else today
     since=date.fromisoformat(p['desde']) if 'desde' in p else None
     if cut>today or since and since>cut:raise ValueError
+    for start,stop in [('col_desde','col_hasta'),('desde','recaudo_hasta')]:
+        lo=date.fromisoformat(p[start]) if start in p else None
+        hi=date.fromisoformat(p[stop]) if stop in p else cut
+        if hi>cut or lo and lo>hi:raise ValueError
+    if 'observado' in p:
+        stamp=datetime.fromisoformat(p['observado'])
+        if not stamp.tzinfo or stamp>timezone.now():raise ValueError
     return p,cut,since
 
 def data_page(ctx, qs, p, key, path):
@@ -90,7 +99,7 @@ def find_holder(request):
     if settings.SESSION_ENGINE == 'django.contrib.sessions.backends.signed_cookies': raise PermissionDenied
     term=request.POST.get('termino','').strip()
     if len(term)>80: return HttpResponseBadRequest('Búsqueda demasiado extensa.')
-    params={k:request.POST[k] for k in (*PERIOD,'estado','empresa','orden_c','filas') if request.POST.get(k)}
+    params={k:request.POST[k] for k in (*PERIOD,*INTERVALOS,'estado','empresa','orden_c','filas') if request.POST.get(k)}
     if term:
         token=secrets.token_urlsafe(16)
         history=request.session.get('cartera_consultas',{})
@@ -122,7 +131,7 @@ def credit_rows(ctx,qs,p,key,path,now,since):
     items=qs.select_related('usuario','detalle_libranza','detalle_emprendimiento',
                             'detalle_adelanto_nomina__vinculo_laboral').order_by(sorts[current],'pk')
     fields=['pk','linea','numero_credito','estado','capital_pendiente','saldo_pendiente','usuario__first_name',
-            'usuario__last_name','usuario__username','detalle_libranza__nombres','detalle_libranza__apellidos',
+            'fecha_desembolso','monto_aprobado','usuario__last_name','usuario__username','detalle_libranza__nombres','detalle_libranza__apellidos',
             'detalle_libranza__es_prestador_servicios','detalle_emprendimiento__nombre',
             'detalle_adelanto_nomina__vinculo_laboral__nombre_empleado']
     if ctx['identity']:
@@ -131,18 +140,21 @@ def credit_rows(ctx,qs,p,key,path,now,since):
     items=items.only(*fields)
     rows=[]
     for c in data_page(ctx,items,p,key,path):
-        r={k:getattr(c,k) for k in ('id','numero_credito','grupo','estado','capital_pendiente','saldo_pendiente')}
+        r={k:getattr(c,k) for k in ('id','numero_credito','grupo','estado','capital_pendiente','saldo_pendiente','fecha_desembolso','monto_aprobado')}
         r.update(person(c,ctx['identity']))
         rows.append(r)
-    projection.enrich(rows,qs,group=False,today=now.astimezone(ZONA).date(),since=since,cutoff=now)
+    projection.enrich(rows,qs,group=False,today=now.astimezone(ZONA).date(),since=since,cutoff=flow_end(p,now))
     for r in rows:
         r['estado_label']=Credito.EstadoCredito(r['estado']).label if r['estado'] in Credito.EstadoCredito.values else 'Sin clasificar'
         r['url']=url(BASE+f"empresas/{r['grupo'] or 0}/creditos/{r['id']}/",
             {k:v for k,v in p.items() if k not in ('tab','pagina','de')})
     return rows
 
+def flow_end(p,now):
+    return min(now,fin_exclusivo(date.fromisoformat(p['recaudo_hasta']))) if 'recaudo_hasta' in p else now
+
 def ledger_rows(ctx,qs,p,path,now,since):
-    m=resumen(qs,now.astimezone(ZONA).date(),since,now)
+    m=resumen(qs,now.astimezone(ZONA).date(),since,now,fin_flujos=flow_end(p,now))
     ctx['metrics']=m['indicadores']
     ctx['cohorts']=m['puente_registros']
     ctx['residual']=m['indicadores']['descuadre_componentes']
@@ -219,7 +231,15 @@ def workspace(request,kind,grupo=None,credito=None,cuota=None):
             elif kind=='cartera':
                 ctx['crumbs'].append(('Cartera',ctx['portfolio']))
                 if 'empresa' in p:qs=qs.filter(grupo=int(p['empresa']) or None)
-                if 'estado' in p:qs=qs.filter(estado=p['estado'])
+                if not p.get('estado'):qs=qs.filter(estado__in=ESTADOS_CARTERA)
+                elif p['estado']!='TODOS':qs=qs.filter(estado=p['estado'])
+                if 'col_desde' in p or 'col_hasta' in p:
+                    stop=min(fin_exclusivo(date.fromisoformat(p.get('col_hasta',today.isoformat()))),now)
+                    if 'observado' in p:stop=min(stop,datetime.fromisoformat(p['observado']))
+                    qs=periodo(qs,'fecha_desembolso',date.fromisoformat(p['col_desde']) if 'col_desde' in p else None,stop)
+                if 'recaudo_hasta' in p or since:
+                    apps=periodo(DetalleContablePago.objects.all(),'fecha_aplicacion',since,flow_end(p,now))
+                    qs=qs.filter(pk__in=apps.values('credito_id'))
                 if 'seleccion' in p:
                     record=request.session.get('cartera_consultas',{}).get(p['seleccion'])
                     if not record or record[0]<time.time():
@@ -230,6 +250,19 @@ def workspace(request,kind,grupo=None,credito=None,cuota=None):
                     search=Q(numero_credito__icontains=p['buscar'])
                     if p['buscar'].isascii() and p['buscar'].isdigit() and len(p['buscar'])<19:search|=Q(pk=int(p['buscar']))
                     qs=qs.filter(search)
+                ctx['export_url']=url(request.path,{**p,'exportar':'xlsx'})
+                if p.get('exportar'):
+                    from .reportes_v2 import workbook,adjunto
+                    from gestion_creditos.services.reportes_v2 import Table,bounded,Refinar
+                    try:
+                        rows=bounded(qs.order_by('pk').values_list('numero_credito','estado','fecha_desembolso','monto_aprobado'))
+                    except Refinar as exc:
+                        ctx['error']=str(exc);return response(422)
+                    table=Table(('Crédito','Estado actual','Desembolso registrado (Bogotá)','Aprobado (COP)'),
+                        [(ref,state,dt.astimezone(ZONA).isoformat() if dt else None,amount) for ref,state,dt,amount in rows],
+                        'Misma selección de obligaciones; el aprobado no acredita el neto girado.')
+                    labels=[(k,v) for k,v in p.items() if k not in ('seleccion','buscar','exportar')]
+                    return adjunto(workbook(table,request.user,labels),'CARTERA_ADMIN_NO_REMITIR.xlsx')
                 ctx['companies']=Empresa.objects.filter(pk__in=universo(p.get('producto')).values('grupo')).order_by('nombre').values('pk','nombre')
                 ledger_rows(ctx,qs,p,request.path,now,since)
                 ctx['rows']=credit_rows(ctx,qs,p,'pc',request.path,now,since)
@@ -256,7 +289,6 @@ def workspace(request,kind,grupo=None,credito=None,cuota=None):
                         ctx['rows']=data_page(ctx,PerfilPagador.objects.filter(empresa_id=grupo,es_pagador=True).order_by('pk').values(
                             'pk','nivel_aprobacion_libranza','usuario__is_active'),p,'pagina',request.path)
                     elif tab=='pendientes':
-                        from gestion_creditos.services.dashboard_metrics import ESTADOS_CARTERA
                         ctx['rows']=data_page(ctx,CuotaAmortizacion.objects.filter(credito__in=scoped.filter(estado__in=ESTADOS_CARTERA),
                             pagada=False).annotate(res=RESIDUO).filter(res__gt=0).order_by('fecha_vencimiento','pk').values(
                             'pk','credito_id','fecha_vencimiento','numero_cuota','res'),p,'pagina',request.path)
@@ -291,6 +323,10 @@ def workspace(request,kind,grupo=None,credito=None,cuota=None):
                     ctx['plan_url']=url(file,{**baseline,'tab':'cuotas'})
                     ctx['pay_url']=url(file,{**baseline,'tab':'pagos'})
                     ctx['management']=reverse('gestion:v2t-pago' if request.user.has_perm('gestion_creditos.add_historialpago') else 'gestion:credito_detalle',args=[c.pk])
+                    ctx['manual_contextual']=c.estado in ESTADOS_CARTERA and request.user.has_perm('gestion_creditos.add_historialpago')
+                    if org and es_operador(request.user) and c.linea=='LIBRANZA' and getattr(c.detalle,'es_prestador_servicios',True) is False:
+                        ctx['grouped']=reverse('gestion:v2t-grupo',args=[grupo])
+                        if c.estado in ('ACTIVO','EN_MORA'):ctx['cancel']=reverse('gestion:v2t-cancelar',args=[c.pk])
                     if kind in ('aplicaciones','sin_cuota'):
                         if cuota is not None:get_object_or_404(c.tabla_amortizacion,pk=cuota)
                         ctx['title']='Aplicaciones sin cuota' if cuota is None else f'Aplicaciones · cuota #{cuota}'
@@ -320,9 +356,7 @@ def workspace(request,kind,grupo=None,credito=None,cuota=None):
                                 ctx['acts']=list(trace_actas(c,request.user).values('id','tipo','aplicado_en','fecha_valor','recibido','resumen'))
                                 for a in ctx['acts']:
                                     a['libre']=a['resumen'].get('libre' if a['tipo']=='AGRUPADO' else 'diferencia')
-                                if org and c.linea=='LIBRANZA' and c.detalle_libranza and not c.detalle_libranza.es_prestador_servicios:
-                                    ctx['grouped']=reverse('gestion:v2t-grupo',args=[grupo])
-                                    if c.estado in ('ACTIVO','EN_MORA'):ctx['cancel']=reverse('gestion:v2t-cancelar',args=[c.pk])
+
             return response()
     except EmptyPage:
         ctx['error']='Página fuera del intervalo disponible.';return response(404)

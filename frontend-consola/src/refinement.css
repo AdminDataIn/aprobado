@@ -87,3 +87,22 @@ nav.folio{box-sizing:border-box;padding:12px 16px;align-items:center}
 .composition-body .chart{min-width:0;height:240px;padding:0}.composition-body dl{margin:0}.composition-body dd{font-weight:650}
 @container(max-width:500px){.composition-body{grid-template-columns:1fr}.composition-body .chart{height:205px}}
 .obligation-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:10px;margin-block:16px}.obligation-kpis dt{font-weight:600}.obligation-kpis dd{margin:8px 0 0;font-size:1.2rem;font-weight:750;font-variant-numeric:tabular-nums}
+#principal .insights21 :is(.trend,.chart){height:285px}
+#principal :is(.trend,.r-chart).ranking-chart{height:400px}
+#series-values{width:min(48rem,94%);max-height:85dvh;overflow:auto;color:inherit;background:var(--panel,#fff);border:1px solid #9aaebe;border-radius:6px;padding:1.25rem}
+#series-values::backdrop{background:rgba(15,34,47,.55)}
+#series-values :is(header,footer){display:flex;align-items:center;justify-content:space-between;gap:1rem}
+#series-values footer{margin-top:.75rem}
+#series-values tr[hidden]{display:none}
+#origin .orig-controls{border-block:1px solid #b8c8d1;padding:.5rem 0;margin-block:1rem}
+#origin .orig-controls .orig-stages{margin:0}
+#origin .orig-controls .orig-filter-panel{padding:.5rem}
+#treasury .treasury-form fieldset{margin-block:.5rem;padding:.65rem .85rem;min-width:0}
+#treasury .fieldgrid{gap:.5rem .8rem}
+#treasury .ledger>div{padding-block:.4rem}
+@media(max-width:520px){#principal .insights21 :is(.trend,.chart){height:240px}#principal :is(.trend,.r-chart).ranking-chart{height:445px}#series-values{padding:.7rem}}
+#treasury .treasury-controls .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));align-items:end;gap:.7rem}
+#treasury .treasury-controls .row>div{min-width:0}
+#treasury .treasury-controls .row :is(input,textarea){width:100%}
+#treasury .treasury-form .fieldgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))}
+#treasury table caption{text-align:left;font-weight:700;padding:.6rem .75rem}

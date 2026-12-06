@@ -150,6 +150,8 @@ class TreasuryV2Test(TesoreriaFixture,TransactionTestCase):
         data[f'cuota_{q.pk}']='20000'
         r=self.client.post(url,data);a=t.Acta.objects.get()
         self.assertEqual(r.url,route('acta',a.pk));self.assertEqual(HistorialPago.objects.count(),2)
+        review=self.client.get(r.url)
+        self.assertEqual(review.context['distribution'],[(target.numero_credito,q.numero_cuota,a.seleccion['cuotas'][0][2])])
         self.assertEqual(self.client.post(r.url,{'revision':t.revision(a)}).status_code,302)
         a.refresh_from_db();self.assertEqual((len(a.pagos_generados),D(a.resumen['libre'])),(1,D(0)))
         self.assertEqual(HistorialPago.objects.count(),3)

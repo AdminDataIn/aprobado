@@ -20,7 +20,7 @@ from django.urls import resolve, reverse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
 
-from gestion_creditos.models import Credito, DetalleContablePago, Empresa, HistorialPago, PagoBREB, OperacionTesoreriaLibranza as Acta
+from gestion_creditos.models import CuotaAmortizacion, Credito, DetalleContablePago, Empresa, HistorialPago, PagoBREB, OperacionTesoreriaLibranza as Acta
 from gestion_creditos.services import breb_contencion
 from gestion_creditos.services.breb_payments import usuario_puede_revisar_pago_breb
 from gestion_creditos.services.documentos_privados import exigir_acceso_credito
@@ -134,8 +134,15 @@ def center(request,section='resumen',pk=None,action=None):
         if (record := values.get('acta')) is not None:
             if record.tipo=='AGRUPADO' and all(record.resumen.get(k) is not None for k in ('libre','total')):
                 values['remanente_actual']=Decimal(record.resumen['libre'])+(0 if record.aplicado_en else Decimal(record.resumen['total']))
+            selection=record.seleccion.get('cuotas',[])
+            installments={str(q.pk):q for q in CuotaAmortizacion.objects.filter(pk__in=[i for _,i,_ in selection]).select_related('credito')}
+            values['distribution']=[]
+            for cid,qid,amount in selection:
+                q=installments.get(str(qid))
+                linked=q is not None and str(q.credito_id)==str(cid)
+                values['distribution'].append((q.credito.numero_credito if linked else None,q.numero_cuota if linked else None,amount))
             values['accounting']=DetalleContablePago.objects.filter(Q(pago__acta_tesoreria=record)|
-                Q(pk__in=record.resumen.get('asientos',[]))).order_by('pk').values('pk','pago_id','credito_id','monto_total_aplicado')
+                Q(pk__in=record.resumen.get('asientos',[]))).order_by('pk').values('pk','pago_id','credito_id','credito__numero_credito','cuota__numero_cuota','monto_total_aplicado')
         form=values.get('form')
         if section=='agrupado' and form is not None:
             selected={str(v) for v in (form['adicionales'].value() or [])}

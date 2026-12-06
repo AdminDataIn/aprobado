@@ -45,9 +45,9 @@ def periodo(qs, campo, desde, fin):
     return qs.filter(**{campo+'__lt': fin})
 
 
-def resumen(creditos, corte, desde, observado):
+def resumen(creditos, corte, desde, observado, *, fin_flujos=None):
     hoy = observado.astimezone(ZONA).date()
-    fin = min(fin_exclusivo(corte), observado)
+    fin = min(fin_exclusivo(corte), observado, fin_flujos or observado)
     metrics = {}
 
     def dato(k, valor, n, total, motivo=None):

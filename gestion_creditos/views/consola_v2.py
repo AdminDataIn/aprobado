@@ -164,6 +164,19 @@ def console(request, nivel='resumen'):
                 ctx['analysis_series']['partial'] = [
                     not mes_completo(month,since,cut,observed.astimezone(ZONA).date()) or
                     (since is None and month == first_observed) for month in ctx['analysis_series']['labels']]
+            series=ctx['analysis_series']
+            drill=[]
+            for month,value,n in series['rows']:
+                link=None
+                if series_key=='colocacion' and n:
+                    start=date.fromisoformat(month+'-01')
+                    args=dict(estado='TODOS',col_desde=max(since or start,start),observado=observed.isoformat(),
+                              col_hasta=min(cut,start.replace(day=monthrange(start.year,start.month)[1])))
+                    if filters.get('producto'):args['producto']=filters['producto']
+                    link=BASE+'cartera/?'+urlencode(args)
+                drill.append(link)
+            series['links']=drill
+            ctx['serie_detalle']=[(*row,link,partial) for row,link,partial in zip(series['rows'],drill,series.get('partial',[False]*len(drill)))]
             ctx['chart_links'] = [(k, {'flujos':'Recaudo','empresas':'Empresas','estados':'Estados','vencimientos':'Vencimientos'}.get(k,label), icon, '?' + urlencode({**q.dict(),'grafica':k})) for k,(label,icon) in SERIES.items()]
             ctx['capital_link'] = '?' + urlencode({**q.dict(), 'capital':'1'})
             partial_months=[not mes_completo(row[0],since,cut,observed.astimezone(ZONA).date()) for row in flows.rows]
