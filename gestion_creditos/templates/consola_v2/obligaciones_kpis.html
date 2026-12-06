@@ -1,0 +1,7 @@
+{% load consola_lab %}
+<dl class="obligation-kpis">{% for label,value,unit in obligation_kpis %}<div class="kpi"><dt>{{ label }}</dt><dd>{% if unit == 'COP' %}{{ value|cop }}{% else %}{{ value }} {{ unit }}{% endif %}</dd></div>{% endfor %}</dl>
+<nav class="r-sub" aria-label="Perspectiva de obligaciones">
+<a {% if vista_obligaciones == 'detalle' %}aria-current="page"{% endif %} href="{% querystring vista='detalle' page=None %}">Detalle</a>
+<a {% if vista_obligaciones == 'empresa' %}aria-current="page"{% endif %} href="{% querystring vista='empresa' page=None %}">Por empresa</a>
+<a {% if vista_obligaciones == 'ejecutivo' %}aria-current="page"{% endif %} href="{% querystring vista='ejecutivo' page=None %}">Por ejecutivo</a>
+{% if request.GET.pagina_origen %}<a href="{% querystring vista='empresa' empresa=request.GET.origen_empresa page=request.GET.pagina_origen pagina_origen=None origen_empresa=None %}">Volver al consolidado</a>{% endif %}</nav>

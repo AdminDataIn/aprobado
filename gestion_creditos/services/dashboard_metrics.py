@@ -219,6 +219,7 @@ def _obligaciones_por_empresa(creditos, creditos_recaudo, filtros, request):
         for key in ('obligacion_periodo', 'recaudo_periodo', 'total_pendiente', 'total_vencido', 'vencido_mas_30')
     }
     resumen.update(
+        creditos=sum(e['creditos'] for e in empresas),
         empresas_con_mora=sum(bool(e['empresa_id_reporte']) and e['vencidas'] > 0 for e in empresas),
         creditos_con_mora=sum(e['creditos_con_mora'] for e in empresas),
         mora_maxima=max((e['mora_maxima'] for e in empresas), default=0),

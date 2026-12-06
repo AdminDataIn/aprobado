@@ -35,3 +35,14 @@ def cop(value):
     except (InvalidOperation, ValueError):
         return 'No disponible'
     return '$ ' + amount.translate(str.maketrans(',.','.,'))
+
+
+@register.filter
+def mes_serie(valor):
+    meses = ('Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+             'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre')
+    etiqueta = str(valor)
+    clave = etiqueta.removesuffix(' *')
+    if len(clave) == 7 and clave[:4].isdigit() and clave[4] == '-' and clave[5:] in {f'{i:02}' for i in range(1, 13)}:
+        return f'{meses[int(clave[5:])-1]} {clave[:4]}{etiqueta[7:]}'
+    return valor

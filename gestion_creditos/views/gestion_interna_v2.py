@@ -81,6 +81,12 @@ def panel(request, area):
             ctx = dict(contexto('Obligaciones pendientes por gestionar'),
                        **get_admin_obligaciones_context(request, filas=MAX_ROWS if exporting else int(size),
                                                        orden=request.GET.get('orden'), por_ejecutivo=request.GET.get('vista')=='ejecutivo'))
+            summary = ctx['resumen_gerencial']
+            ctx['obligation_kpis'] = [(label,summary[key],unit) for key,label,unit in (
+                ('obligacion_periodo','Obligación del período','COP'),('recaudo_periodo','Recaudo del período','COP'),
+                ('total_pendiente','Pendiente actual','COP'),('total_vencido','Vencido actual','COP'),
+                ('empresas_con_mora','Empresas con mora',''),('creditos_con_mora','Créditos con mora',''),
+                ('vencido_mas_30','Cartera vencida superior a 30 días','COP'),('mora_maxima','Mayor mora','días'))]
             ctx['asesores'] = AsesorComercial.objects.filter(activo=True).order_by('nombre').values('pk','nombre')
             if exporting:
                 if ctx['filtros_errores'] or ctx['pagina_obligaciones'].paginator.count > MAX_ROWS:
@@ -89,12 +95,14 @@ def panel(request, area):
                     columns=('Ejecutivo','Grupos empresariales','Créditos','Obligación del período','Recaudo','Pendiente')
                     keys=('asesor','grupos','creditos','obligacion_periodo','recaudo_periodo','total_pendiente')
                 elif ctx['vista_obligaciones']=='empresa':
-                    columns=('Empresa','Créditos','Obligación del período','Recaudo','Pendiente')
-                    keys=('empresa_nombre_reporte','creditos','obligacion_periodo','recaudo_periodo','total_pendiente')
+                    columns=('Empresa','Créditos','Clientes en la empresa','Obligación del período','Recaudo','Pendiente','Vencido','Mora máxima (días)')
+                    keys=('empresa_nombre_reporte','creditos','clientes','obligacion_periodo','recaudo_periodo','total_pendiente','total_vencido','mora_maxima')
                 else:
-                    columns=('Crédito','Empresa','Cuota','Vencimiento','Pendiente')
-                    keys=('numero_credito','empresa','numero_cuota','fecha_vencimiento','valor_pendiente')
+                    columns=('Crédito','Empresa','Cuota','Vencimiento','Pendiente','Cuota COP','Pagado COP','Estado')
+                    keys=('numero_credito','empresa','numero_cuota','fecha_vencimiento','valor_pendiente','valor_cuota','monto_pagado','estado_label')
                 rows=[tuple(r[k] for k in keys) for r in ctx['pagina_obligaciones']]
+                if ctx['vista_obligaciones']=='empresa':
+                    rows.append(('Total filtrado',summary['creditos'],None,*(summary[k] for k in keys[3:])))
                 table=Table(columns,rows,'Obligaciones por gestionar. Fuente operativa del informe administrativo.')
                 return adjunto(workbook(table,request.user,[('Observado',str(timezone.localdate()))]),'Obligaciones_NO_REMITIR.xlsx')
             ctx['page'] = ctx['pagina_obligaciones']

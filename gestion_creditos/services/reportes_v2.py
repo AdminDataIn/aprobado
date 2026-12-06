@@ -16,7 +16,7 @@ from .reporte_sme import ZONA, fin_exclusivo
 SECTIONS = {'financieros':'Reportes financieros','gerenciales':'Analítica gerencial',
             'control':'Control y conciliación','centrales':'Centrales de riesgo'}
 MENU = {
-    'financieros': {'indicadores':'Indicadores financieros','obligaciones':'Obligaciones pendientes','asientos':'Aplicaciones contables','recaudo':'Recaudo por crédito','colocacion':'Aprobados con desembolso fechado'},
+    'financieros': {'indicadores':'Indicadores financieros','obligaciones':'Vencimientos por cuota','asientos':'Aplicaciones contables','recaudo':'Recaudo por crédito','colocacion':'Aprobados con desembolso fechado'},
     'gerenciales': {'empresas':'Cartera por empresa','flujos':'Evolución del recaudo','vencimientos':'Vencimientos','decisiones':'Decisiones del Core','geografia':'Presencia geográfica'},
     'control': {'conciliacion':'Puentes de conciliación','pagos':'Pagos y aplicaciones','obligacion':'Detalle por obligación','actas':'Excedentes por acta'},
 }
@@ -108,7 +108,7 @@ def project(key, qs, since, cut, observed, user, *, company=None, product=None, 
             counts=_obligaciones_distribucion(inst.annotate(cuota_fecha_vencimiento=F('fecha_vencimiento')))
             names={'VENCIDA':'Vencidas','VENCE_HOY':'Vencen hoy','VENCE_PRONTO':'Próximos 15 días','AL_DIA':'Posteriores'}
             return Table(('Vencimiento contractual','Cuotas'),[(label,counts[k]) for k,label in names.items()],
-                         'Cuotas impagas con residuo positivo. El informe Obligaciones pendientes detalla los días por cuota.',
+                         'Cuotas impagas con residuo positivo. El informe Vencimientos por cuota detalla los días por cuota.',
                          {i:('informe','obligaciones') for i in range(len(names))},dict(labels=list(names.values()),values=[counts[k] for k in names],unit='cuotas'))
         rows=bounded(inst.order_by('fecha_vencimiento','pk').values_list('credito_id','numero_cuota','fecha_vencimiento','resto'))
         return Table(('Crédito','Cuota','Vencimiento','Residuo · COP','Clasificación','Días vencidos'),

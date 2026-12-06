@@ -20,6 +20,12 @@ let chart,trend,periodKey,frame;
 const palette=['#145da8','#178477','#ae711e','#795fa7'];
 const payload=id=>JSON.parse(document.getElementById(id)?.textContent || '{}');
 function schedule(){cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>sync());}
+const monthFormat=['long','short'].map(month=>new Intl.DateTimeFormat('es-CO',{month,timeZone:'UTC'}));
+function monthName(key,short=false){
+ if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(key))return key;
+ const label=monthFormat[Number(short)].format(new Date(key+'-01T00:00:00Z'));
+ return label[0].toUpperCase()+label.slice(1)+' '+key.slice(0,4);
+}
 function chooseMonth(value){const select=document.getElementById('collection-period');if(select&&[...select.options].some(o=>o.value===value)){select.value=value;schedule()}}
 document.addEventListener('change',e=>{if(e.target.id==='collection-period')schedule()});
 const compact=document.querySelector('#compact');
@@ -63,11 +69,14 @@ function sync(force=false){
   const flow=view.querySelector('#flow');
   if(flow && trend?.canvas!==flow){
     const series=JSON.parse(view.querySelector('#flow-data').textContent);
-    const {values,unit,name,secondary=[]}=series,labels=series.labels.map((v,i)=>v+(series.partial?.[i]?' *':''));
+    const {values,unit,name,secondary=[]}=series,labels=series.labels.map((v,i)=>monthName(v)+(series.partial?.[i]?' *':''));
     const fmt=(v,u)=>u==='COP'?pesos.format(v):new Intl.NumberFormat('es-CO').format(v)+' '+u;
     const datasets=[{label:name+' · '+unit,data:values,backgroundColor:'#237e87',borderRadius:5,maxBarThickness:44}];
     const scales={y:{beginAtZero:true,title:{display:true,text:unit},ticks:{maxTicksLimit:5,callback:v=>Intl.NumberFormat('es-CO',{notation:'compact'}).format(v)}},x:{grid:{display:false}}};
     const stacked=series.key==='flujos', months=payload('collection-months');
+    if(['flujos','colocacion','solicitudes'].includes(series.key)){
+      scales.x.ticks={callback:function(i){return monthName(series.labels[i],this.chart.width<560)+(series.partial?.[i]?' *':'')}};
+    }
     if(stacked){datasets.splice(0,datasets.length,...payload('composition-data').labels.map((label,i)=>({label,data:series.labels.map(m=>months[m]?.values[i]??null),backgroundColor:palette[i],maxBarThickness:48})));scales.x.stacked=scales.y.stacked=true;}
     if(secondary.length){datasets.push({type:'line',label:'Créditos',data:secondary,yAxisID:'count',order:-1,borderColor:'#c27b22',pointRadius:3,spanGaps:false});
       scales.count={position:'right',beginAtZero:true,title:{display:true,text:'Créditos'},ticks:{precision:0},grid:{drawOnChartArea:false}};}
@@ -86,7 +95,7 @@ function sync(force=false){
   const base=payload('composition-data'), {labels,unit}=base;
   const {values,partes,total,residual}=period?payload('collection-months')[period]:base;
   const note=document.getElementById('collection-note'), breakdown=document.getElementById('collection-breakdown');
-  if(note){note.textContent=(period||'Acumulado filtrado')+' · Aplicado: '+(total==null?'Sin dato':pesos.format(total))+(partes?'':' · Sin composición porcentual acreditada. Diferencia: '+(residual==null?'Sin dato':pesos.format(residual)));}
+  if(note){note.textContent=(period?document.querySelector('#collection-period option:checked').textContent:'Acumulado filtrado')+' · Aplicado: '+(total==null?'Sin dato':pesos.format(total))+(partes?'':' · Sin composición porcentual acreditada. Diferencia: '+(residual==null?'Sin dato':pesos.format(residual)));}
   if(breakdown){breakdown.replaceChildren();labels.forEach((label,i)=>{const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dt.style.borderColor=palette[i];dd.textContent=values[i]==null?'Sin dato':pesos.format(values[i])+(partes?' · '+Intl.NumberFormat('es-CO',{style:'percent',maximumFractionDigits:1}).format(Number(values[i])/Number(total)):'');breakdown.append(dt,dd)});}
   if(partes===true){
     const center={id:'central',afterDraw(c){const arc=c.getDatasetMeta(0).data[0];if(!arc||total==null)return;
@@ -94,7 +103,7 @@ function sync(force=false){
     chart=new Chart(canvas,{type:'doughnut',plugins:[center],data:{labels,datasets:[{data:values.map(Number),
       backgroundColor:palette,borderWidth:1}]},
       options:{responsive:true,maintainAspectRatio:false,animation:motion(),cutout:'62%',
-        plugins:{legend:{display:true,position:'bottom',labels:{usePointStyle:true,pointStyle:'circle',boxWidth:10}},tooltip:{callbacks:{
+        plugins:{legend:{display:!breakdown,position:'bottom',labels:{usePointStyle:true,pointStyle:'circle',boxWidth:10}},tooltip:{callbacks:{
           label:i=>i.label+': '+pesos.format(i.raw)}}}}});
     return;
   }

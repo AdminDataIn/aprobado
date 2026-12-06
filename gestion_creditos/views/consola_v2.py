@@ -142,7 +142,9 @@ def console(request, nivel='resumen'):
             cut=date.fromisoformat(data['corte'])
             since=date.fromisoformat(data['desde']) if data.get('desde') else None
             flows=project('flujos',universo(filters.get('producto')),since,cut,observed,request.user)
-            for month in flows.chart['meses'].values():
+            for key,month in flows.chart['meses'].items():
+                month['partial'] = (not mes_completo(key,since,cut,observed.astimezone(ZONA).date())
+                                    or (since is None and key == min(flows.chart['meses'])))
                 month['partes'] = partes_conciliadas(month['values'],month['total'],month['fallos'])
                 month['residual'] = month['total'] - sum(month['values']) if None not in month['values'] else None
             ctx['meses_recaudo'] = flows.chart['meses']
@@ -162,7 +164,7 @@ def console(request, nivel='resumen'):
                 ctx['analysis_series']['partial'] = [
                     not mes_completo(month,since,cut,observed.astimezone(ZONA).date()) or
                     (since is None and month == first_observed) for month in ctx['analysis_series']['labels']]
-            ctx['chart_links'] = [(k, label, icon, '?' + urlencode({**q.dict(),'grafica':k})) for k,(label,icon) in SERIES.items()]
+            ctx['chart_links'] = [(k, {'flujos':'Recaudo','empresas':'Empresas','estados':'Estados','vencimientos':'Vencimientos'}.get(k,label), icon, '?' + urlencode({**q.dict(),'grafica':k})) for k,(label,icon) in SERIES.items()]
             ctx['capital_link'] = '?' + urlencode({**q.dict(), 'capital':'1'})
             partial_months=[not mes_completo(row[0],since,cut,observed.astimezone(ZONA).date()) for row in flows.rows]
             ctx.update(trend={**flows.chart,'partial':partial_months},flow_rows=flows.rows,comparison=None,
