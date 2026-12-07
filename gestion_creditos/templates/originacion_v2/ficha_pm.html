@@ -1,0 +1,9 @@
+<div class="case-grid">
+<section><h2>{% include 'consola_v2/glyph.html' with glyph='user' %} Información personal</h2><dl>
+<div><dt>Titular</dt><dd>{{ holder|default:'Sin registro' }}</dd></div>
+{% if doc_number %}<div><dt>{{ doc_type|default:'Documento' }}</dt><dd>{{ doc_number }}</dd></div>{% endif %}
+{% for label,value in contacto %}<div><dt>{{ label }}</dt><dd>{{ value|default:'Sin registro' }}</dd></div>{% endfor %}</dl></section>
+<section><h2>{% include 'consola_v2/glyph.html' with glyph='building' %} Vinculación {% if product == 'Prestadores' %}contractual{% else %}laboral{% endif %}</h2><dl><div><dt>Empresa</dt><dd>{{ company|default:'Sin registro' }}</dd></div><div><dt>Producto</dt><dd>{{ product }}</dd></div>{% for label,value in vinculacion %}<div><dt>{{ label }}</dt><dd>{{ value|default:'Sin registro' }}</dd></div>{% endfor %}</dl></section>
+{% if tab == 'resumen' %}<section class="case-fin"><h2>{% include 'consola_v2/glyph.html' with glyph='wallet' %} Condiciones financieras</h2><dl>{% for label,value in fields %}<div><dt>{{ label }}</dt><dd>{{ value|default_if_none:'Sin registro' }}</dd></div>{% endfor %}</dl></section>
+<section><h2>{% include 'consola_v2/glyph.html' with glyph='layers' %} Avance de originación</h2><dl><div><dt>Etapa</dt><dd>{{ stage_label|default:'Sin clasificación' }}</dd></div><div><dt>Fecha de registro</dt><dd>{{ created|date:'d/m/Y H:i' }}</dd></div></dl>{% if hint %}<p>{{ hint }}</p>{% endif %}</section>
+<section><h2>{% include 'consola_v2/glyph.html' with glyph='files' %} Documentación</h2><p><strong>{{ docs_count }} / {{ docs_total }}</strong> tipos documentales con archivo registrado</p>{% for k,label,path in tabs %}{% if k == 'documentos' %}<a class="row-action" href="{{ path }}">Ver documentación {% include 'consola_v2/glyph.html' with glyph='chevron' %}</a>{% endif %}{% endfor %}</section>{% endif %}</div>

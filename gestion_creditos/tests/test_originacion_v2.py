@@ -26,6 +26,31 @@ class OriginacionTest(TesoreriaFixture,TransactionTestCase):
         self.pre=reverse('gestion:v2o-file',args=['prestadores',self.app.pk])
         self.disburse=reverse('gestion:v2o-decide',args=[self.credito.pk,'desembolsar'])
 
+    def test_persona_del_expediente_en_resumen_y_solicitante(self):
+        otra,_=self._crear_credito('OTRO-EXPEDIENTE')
+        for tab in ('resumen','solicitante'):
+            response=self.client.get(self.lib,{'tab':tab})
+            self.assertContains(response,self.credito.nombre_cliente)
+            self.assertContains(response,self.credito.detalle_libranza.correo_electronico)
+            self.assertNotContains(response,otra.detalle_libranza.correo_electronico)
+            self.assertNotContains(response,'Titular #')
+        self.assertContains(self.client.get(self.pre,{'tab':'solicitante'}),self.app.nombre_completo)
+
+    def test_persona_no_expone_contacto_sin_permiso_documental(self):
+        from gestion_creditos.views.indicadores_v1 import PERMISOS
+        u=self.credito.usuario
+        u.is_staff=True
+        u.save(update_fields=['is_staff'])
+        for perm in PERMISOS:
+            app,name=perm.split('.')
+            u.user_permissions.add(Permission.objects.get(content_type__app_label=app,codename=name))
+        self.client.force_login(u)
+        for tab in ('resumen','solicitante'):
+            response=self.client.get(self.lib,{'tab':tab})
+            self.assertContains(response,self.credito.nombre_cliente)
+            for secret in (self.credito.detalle_libranza.cedula,self.credito.detalle_libranza.correo_electronico):
+                self.assertNotContains(response,secret)
+
     def test_stage_partition_and_drilldowns(self):
         r=self.client.get(self.home)
         self.assertEqual(r.status_code,200)

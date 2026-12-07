@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import {Moon,Sun,UserRound,LogOut,X,Download,Eye,TriangleAlert,Info,PanelsTopLeft,Layers3,WalletCards,Landmark,Building2,ShieldCheck,Files,ChartNoAxesCombined,Settings,PanelLeft,ChevronRight,ExternalLink,FlaskConical,LockKeyhole,Menu} from 'lucide-react';
+import {ArrowLeft,Sheet,Search,Moon,Sun,UserRound,LogOut,X,Download,Eye,TriangleAlert,Info,PanelsTopLeft,Layers3,WalletCards,Landmark,Building2,ShieldCheck,Files,ChartNoAxesCombined,Settings,PanelLeft,ChevronRight,ExternalLink,FlaskConical,LockKeyhole,Menu} from 'lucide-react';
 fs.mkdirSync('dist',{recursive:true});
-const icons={moon:Moon,sun:Sun,user:UserRound,logout:LogOut,close:X,download:Download,eye:Eye,warning:TriangleAlert,info:Info,panels:PanelsTopLeft,layers:Layers3,wallet:WalletCards,bank:Landmark,building:Building2,shield:ShieldCheck,files:Files,chart:ChartNoAxesCombined,settings:Settings,sidebar:PanelLeft,chevron:ChevronRight,external:ExternalLink,flask:FlaskConical,lock:LockKeyhole,menu:Menu};
+const icons={back:ArrowLeft,sheet:Sheet,search:Search,moon:Moon,sun:Sun,user:UserRound,logout:LogOut,close:X,download:Download,eye:Eye,warning:TriangleAlert,info:Info,panels:PanelsTopLeft,layers:Layers3,wallet:WalletCards,bank:Landmark,building:Building2,shield:ShieldCheck,files:Files,chart:ChartNoAxesCombined,settings:Settings,sidebar:PanelLeft,chevron:ChevronRight,external:ExternalLink,flask:FlaskConical,lock:LockKeyhole,menu:Menu};
 fs.writeFileSync('dist/icons.svg','<svg xmlns="http://www.w3.org/2000/svg">'+Object.entries(icons).map(([id,Icon])=>{
  const svg=renderToStaticMarkup(React.createElement(Icon));return '<symbol id="'+id+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">'+svg.slice(svg.indexOf('>')+1,svg.lastIndexOf('</svg>'))+'</symbol>';
 }).join('')+'</svg>');

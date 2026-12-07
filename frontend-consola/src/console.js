@@ -123,12 +123,12 @@ function sync(force=false){
   const legend=document.getElementById('company-legend');
   if(legend){
     legend.replaceChildren();legend.hidden=!share;
-    if(share)labels.forEach((name,i)=>{const term=document.createElement('dt'),amount=document.createElement('dd');term.textContent=name;term.style.borderInlineStartColor=colors[i];amount.textContent=pesos.format(values[i]);legend.append(term,amount)});
+    if(share)labels.forEach((name,i)=>{const term=document.createElement('dt'),amount=document.createElement('dd');term.textContent=name;term.style.borderInlineStartColor=colors[i];amount.textContent=pesos.format(values[i]);const pct=document.createElement('small');pct.textContent=Intl.NumberFormat('es-CO',{style:'percent',maximumFractionDigits:1}).format(Number(values[i])/Number(total));amount.append(pct);legend.append(term,amount)});
     canvas.setAttribute('aria-label',share?'Participación sobre saldo informado, valores en la leyenda':'Mayores saldos informados por empresa');
   }
   if(partes===true){
     const center={id:'central',afterDraw(c){const arc=c.getDatasetMeta(0).data[0];if(!arc||total==null)return;
-      const g=c.ctx;g.save();g.fillStyle=Chart.defaults.color;g.font='bold 13px Jakarta, sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText(pesos.format(total),arc.x,arc.y,arc.innerRadius*1.75);g.restore()}};
+      const g=c.ctx;g.save();g.fillStyle=Chart.defaults.color;g.font='bold 13px Jakarta, sans-serif';g.textAlign='center';g.textBaseline='middle';if(share){g.font='12px Jakarta, sans-serif';g.fillText('Saldo informado',arc.x,arc.y-22);g.font='bold 20px Jakarta, sans-serif'}g.fillText(pesos.format(total),arc.x,arc.y,arc.innerRadius*1.75);g.restore()}};
     chart=new Chart(canvas,{type:'doughnut',plugins:[center],data:{labels,datasets:[{data:values.map(Number),
       backgroundColor:colors,borderWidth:1}]},
       options:{responsive:true,maintainAspectRatio:false,animation:motion(),cutout:'62%',
@@ -241,18 +241,33 @@ function initReviewControls(){
  for(const grid of document.querySelectorAll('[data-distribution]:not([data-ready])')){
    grid.dataset.ready='1';let page=0;const rows=Array.from(grid.querySelectorAll('[data-allocation]'));
    const box=row=>row.querySelector('[data-select-alloc]'),amt=row=>row.querySelector('input[type=number]');
+   const form=grid.closest('form'), master=grid.querySelector('[data-page-select]');
+   function summary(){
+     if(!form?.querySelector('[data-proposed]'))return;
+     const chosen=rows.filter(row=>box(row).checked),received=form.elements.recibido;
+     const valid=input=>input.value!=='' && input.validity.valid;
+     form.querySelector('[data-received]').textContent=valid(received)?pesos.format(received.valueAsNumber):'Sin importe válido';
+     // This is only the sum of entered amounts, never a settlement or an available balance.
+     form.querySelector('[data-proposed]').textContent=!chosen.length?'Sin selección':chosen.every(r=>valid(amt(r)))?
+       pesos.format(chosen.reduce((sum,r)=>sum+Math.round(amt(r).valueAsNumber*100),0)/100):'Revisar importes';
+     const prior=(form.elements.previo?.value?1:0)+form.querySelectorAll('[name=adicionales]:checked').length;
+     const label=form.querySelector('[data-prior-count]');if(label)label.textContent=prior+' seleccionados';
+     form.querySelector('[data-prior]').textContent=prior?'Por verificar en revisión':'Sin pagos vinculados';
+   }
+   form?.addEventListener('input',summary);form?.addEventListener('change',summary);
    function render(){
      const term=grid.querySelector('[data-filter-alloc]').value.trim().toLocaleLowerCase();
      const matches=rows.filter(row=>row.textContent.toLocaleLowerCase().includes(term));
      const pages=Math.max(1,Math.ceil(matches.length/10));page=Math.max(0,Math.min(pages-1,page));
      const visible=new Set(matches.slice(page*10,page*10+10));
      rows.forEach(row=>{row.hidden=!visible.has(row);amt(row).disabled=!box(row).checked});
+     if(master){const n=[...visible].filter(r=>box(r).checked).length;master.disabled=!visible.size;master.checked=!!n&&n===visible.size;master.indeterminate=n>0&&n<visible.size}summary();
      grid.querySelector('output').textContent=rows.filter(row=>box(row).checked).length+' cuotas seleccionadas';
      grid.querySelector('[data-page-label]').textContent=matches.length?'Página '+(page+1)+' de '+pages:'Sin coincidencias';
      for(const b of grid.querySelectorAll('[data-page]'))b.disabled=Number(b.dataset.page)<0?page===0:page===pages-1;
    }
    function select(row,on){box(row).checked=on;const field=amt(row);if(on&&!field.value&&field.max)field.value=field.max}
-   grid.addEventListener('change',e=>{if(e.target.matches('[data-select-alloc]')){select(e.target.closest('tr'),e.target.checked);render()}});
+   grid.addEventListener('change',e=>{if(e.target===master){rows.filter(r=>!r.hidden).forEach(r=>select(r,master.checked));render()}else if(e.target.matches('[data-select-alloc]')){select(e.target.closest('tr'),e.target.checked);render()}});
    grid.addEventListener('click',e=>{
      const b=e.target.closest('button');if(!b)return;
      if(b.dataset.page)page+=Number(b.dataset.page);

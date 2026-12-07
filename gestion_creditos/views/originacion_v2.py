@@ -170,8 +170,6 @@ def lib_detail(o,user,tab):
     if tab=='resumen':
         fields=[('Monto solicitado',cash(o.monto_solicitado)),('Monto aprobado registrado',cash(o.monto_aprobado)),
                 ('Plazo solicitado (meses)',o.plazo_solicitado),('Plazo aprobado (meses)',o.plazo),('Tasa mensual (%)',o.tasa_interes)]
-    elif tab=='solicitante':
-        fields=[('Titular',o.usuario.get_full_name() or f'Titular #{o.usuario_id}'),('Empresa',getattr(d,'empresa',None))]
     elif tab=='documentos':
         for field in DOCUMENTOS['libranza'][1]:
             if field.startswith('cedula_') and not user.has_perm('gestion_creditos.view_identity_documents'):
@@ -208,8 +206,6 @@ def pre_detail(o,user,tab):
     if tab=='resumen':
         fields=[('Monto solicitado',cash(o.monto_solicitado)),('Monto aprobado registrado',cash(credit.monto_aprobado) if credit else None),
                 ('Plazo solicitado (meses)',o.plazo_meses),('Escenario',o.get_escenario_credito_display())]
-    elif tab=='solicitante':
-        fields=[('Titular',o.nombre_completo),('Empresa',o.empresa.nombre),('Tipo de contrato',o.get_tipo_contrato_display())]
     elif tab=='documentos':
         by_type={d.tipo_documento:d for d in o.documentos.order_by('pk')}
         for key in DOCUMENTOS_OBLIGATORIOS_PRESTADOR:
@@ -304,11 +300,27 @@ def center(request,product=None,pk=None):
                 else:
                     ctx.update(holder=obj.nombre_completo, doc_type=obj.tipo_documento if identity else '',
                                doc_number=obj.numero_documento if identity else '')
-                if tab=='resumen' and identity:
+                if tab in ('resumen','solicitante') and identity:
                     detail=getattr(obj,'detalle_libranza',None) if product==L else obj
                     ctx['contacto']=[(label,getattr(detail,field,None)) for label,field in (
                         ('Correo','correo_electronico' if product==L else 'correo'),
                         ('Teléfono','telefono' if product==L else 'celular'),('Dirección','direccion'))]
+                ctx['initials']=''.join(part[0] for part in (ctx.get('holder') or '').split()[:2])
+                if tab in ('resumen','solicitante'):
+                    if product==L:
+                        detail=getattr(obj,'detalle_libranza',None)
+                        ctx['vinculacion']=[('Cargo o actividad',getattr(detail,'cargo_actividad_contractual',None))]
+                    else:
+                        ctx['vinculacion']=[('Tipo de contrato',obj.get_tipo_contrato_display())]
+                if tab=='resumen':
+                    if product==L:
+                        visible=[f for f in DOCUMENTOS['libranza'][1] if identity or not f.startswith('cedula_')]
+                        visible=[f for f in visible if f!='contrato_prestacion_servicios' or getattr(detail,'es_prestador_servicios',False)]
+                        ctx['docs_count']=sum(bool(getattr(detail,f,None)) for f in visible)
+                        ctx['docs_total']=len(visible)
+                    else:
+                        ctx['docs_total']=len(DOCUMENTOS_OBLIGATORIOS_PRESTADOR)
+                        ctx['docs_count']=obj.documentos.filter(tipo_documento__in=DOCUMENTOS_OBLIGATORIOS_PRESTADOR).values('tipo_documento').distinct().count()
                 ctx.update(case_ref=ctx['ref'], case_status=ctx['status'], company=ctx['empresa'],
                            counterpart=ctx.get('financial'), counterpart_label='Ver expediente financiero')
                 if product==L and operaciones_habilitadas() and obj.usuario_id!=request.user.pk and request.user.has_perm('gestion_creditos.change_credito'):

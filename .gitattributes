@@ -7,3 +7,4 @@ static/consola_v2/r6/assets/** -text
 static/consola_v2/r7/assets/** -text
 # The exact departmental geometry has no documented redistribution rights.
 static/maps/colombia.geo.json export-ignore
+static/consola_v2/r8/assets/** -text
