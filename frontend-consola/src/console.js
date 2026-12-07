@@ -44,7 +44,7 @@ document.addEventListener('click',event=>{
  if(trigger){dialog.addEventListener('close',()=>trigger.focus(),{once:true});dialog.showModal()}
 });
 function chooseMonth(value){const select=document.getElementById('collection-period');if(select&&[...select.options].some(o=>o.value===value)){select.value=value;schedule()}}
-document.addEventListener('change',e=>{if(e.target.id==='collection-period')schedule()});
+document.addEventListener('change',e=>{if(['collection-period','company-mode'].includes(e.target.id))schedule()});
 const compact=document.querySelector('#compact');
 function setCompact(on){
  document.body.classList.toggle('compact',on);compact?.setAttribute('aria-expanded',String(!on));
@@ -111,20 +111,28 @@ function sync(force=false){
   const canvas=view.querySelector('#composition');
   if(!canvas)return;
   const period=document.getElementById('collection-period')?.value||'';
-  if(chart?.canvas===canvas && periodKey===period)return;
-  chart?.destroy();periodKey=period;
-  const base=payload('composition-data'), {labels,unit}=base;
+  const share=document.querySelector('#company-mode')?.value==='share', key=period+'|'+share;
+  if(chart?.canvas===canvas && periodKey===key)return;
+  chart?.destroy();periodKey=key;
+  const raw=payload('composition-data'), base=share?raw.participacion:raw, {labels,unit}=base;
   const {values,partes,total,residual}=period?payload('collection-months')[period]:base;
   const note=document.getElementById('collection-note'), breakdown=document.getElementById('collection-breakdown');
   if(note){note.textContent=(period?document.querySelector('#collection-period option:checked').textContent:'Acumulado filtrado')+' · Aplicado: '+(total==null?'Sin dato':pesos.format(total))+(partes?'':' · Sin composición porcentual acreditada. Diferencia: '+(residual==null?'Sin dato':pesos.format(residual)));}
   if(breakdown){breakdown.replaceChildren();labels.forEach((label,i)=>{const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dt.style.borderColor=palette[i];dd.textContent=values[i]==null?'Sin dato':pesos.format(values[i])+(partes?' · '+Intl.NumberFormat('es-CO',{style:'percent',maximumFractionDigits:1}).format(Number(values[i])/Number(total)):'');breakdown.append(dt,dd)});}
+  const colors=share?[...palette,'#38647e','#ab4971','#617a33','#196976','#796a57']:palette;
+  const legend=document.getElementById('company-legend');
+  if(legend){
+    legend.replaceChildren();legend.hidden=!share;
+    if(share)labels.forEach((name,i)=>{const term=document.createElement('dt'),amount=document.createElement('dd');term.textContent=name;term.style.borderInlineStartColor=colors[i];amount.textContent=pesos.format(values[i]);legend.append(term,amount)});
+    canvas.setAttribute('aria-label',share?'Participación sobre saldo informado, valores en la leyenda':'Mayores saldos informados por empresa');
+  }
   if(partes===true){
     const center={id:'central',afterDraw(c){const arc=c.getDatasetMeta(0).data[0];if(!arc||total==null)return;
       const g=c.ctx;g.save();g.fillStyle=Chart.defaults.color;g.font='bold 13px Jakarta, sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText(pesos.format(total),arc.x,arc.y,arc.innerRadius*1.75);g.restore()}};
     chart=new Chart(canvas,{type:'doughnut',plugins:[center],data:{labels,datasets:[{data:values.map(Number),
-      backgroundColor:palette,borderWidth:1}]},
+      backgroundColor:colors,borderWidth:1}]},
       options:{responsive:true,maintainAspectRatio:false,animation:motion(),cutout:'62%',
-        plugins:{legend:{display:!breakdown,position:'bottom',labels:{usePointStyle:true,pointStyle:'circle',boxWidth:10}},tooltip:{callbacks:{
+        plugins:{legend:{display:!breakdown&&!legend,position:'bottom',labels:{usePointStyle:true,pointStyle:'circle',boxWidth:10}},tooltip:{callbacks:{
           label:i=>i.label+': '+pesos.format(i.raw)}}}}});
     return;
   }
@@ -221,3 +229,37 @@ document.addEventListener('focusout',e=>{if(owner===e.target)closeHelp()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeHelp()});
 window.addEventListener('resize',closeHelp);document.addEventListener('scroll',closeHelp,true);
 document.addEventListener('htmx:beforeSwap',closeHelp);
+function initReviewControls(){
+ const dialog=document.querySelector('[data-account-dialog]');
+ if(dialog && !dialog.open && !dialog.dataset.seen){
+   dialog.dataset.seen='1';dialog.showModal();
+   dialog.addEventListener('close',()=>{
+     const url=new URL(location.href);url.searchParams.delete('cuenta');history.replaceState(history.state,'',url);
+     document.querySelector('[data-account="'+CSS.escape(dialog.dataset.accountDialog)+'"]')?.focus();
+   },{once:true});
+ }
+ for(const grid of document.querySelectorAll('[data-distribution]:not([data-ready])')){
+   grid.dataset.ready='1';let page=0;const rows=Array.from(grid.querySelectorAll('[data-allocation]'));
+   const box=row=>row.querySelector('[data-select-alloc]'),amt=row=>row.querySelector('input[type=number]');
+   function render(){
+     const term=grid.querySelector('[data-filter-alloc]').value.trim().toLocaleLowerCase();
+     const matches=rows.filter(row=>row.textContent.toLocaleLowerCase().includes(term));
+     const pages=Math.max(1,Math.ceil(matches.length/10));page=Math.max(0,Math.min(pages-1,page));
+     const visible=new Set(matches.slice(page*10,page*10+10));
+     rows.forEach(row=>{row.hidden=!visible.has(row);amt(row).disabled=!box(row).checked});
+     grid.querySelector('output').textContent=rows.filter(row=>box(row).checked).length+' cuotas seleccionadas';
+     grid.querySelector('[data-page-label]').textContent=matches.length?'Página '+(page+1)+' de '+pages:'Sin coincidencias';
+     for(const b of grid.querySelectorAll('[data-page]'))b.disabled=Number(b.dataset.page)<0?page===0:page===pages-1;
+   }
+   function select(row,on){box(row).checked=on;const field=amt(row);if(on&&!field.value&&field.max)field.value=field.max}
+   grid.addEventListener('change',e=>{if(e.target.matches('[data-select-alloc]')){select(e.target.closest('tr'),e.target.checked);render()}});
+   grid.addEventListener('click',e=>{
+     const b=e.target.closest('button');if(!b)return;
+     if(b.dataset.page)page+=Number(b.dataset.page);
+     else if(b.matches('[data-visible],[data-clear-visible]'))rows.filter(row=>!row.hidden).forEach(row=>select(row,b.hasAttribute('data-visible')));
+     render();
+   });
+   grid.querySelector('[data-filter-alloc]').addEventListener('input',()=>{page=0;render()});render();
+ }
+}
+initReviewControls();window.addEventListener('pageshow',initReviewControls);document.body.addEventListener('htmx:afterSettle',initReviewControls);

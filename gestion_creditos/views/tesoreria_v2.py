@@ -1,5 +1,7 @@
 """Presentation adapters for the local treasury console. Financial writers remain shared."""
+import time
 from decimal import Decimal
+from gestion_creditos.services.contexto_credito_v2 import identificados,contexto
 from hashlib import sha256
 from urllib.parse import urlsplit
 
@@ -134,6 +136,9 @@ def center(request,section='resumen',pk=None,action=None):
         if (record := values.get('acta')) is not None:
             if record.tipo=='AGRUPADO' and all(record.resumen.get(k) is not None for k in ('libre','total')):
                 values['remanente_actual']=Decimal(record.resumen['libre'])+(0 if record.aplicado_en else Decimal(record.resumen['total']))
+            if record.tipo=='CANCELACION':
+                difference=Decimal(record.resumen['diferencia'])
+                values['diferencia_estado']='Insuficiente' if difference<0 else 'Excedente' if difference>0 else 'Coincide'
             selection=record.seleccion.get('cuotas',[])
             installments={str(q.pk):q for q in CuotaAmortizacion.objects.filter(pk__in=[i for _,i,_ in selection]).select_related('credito')}
             values['distribution']=[]
@@ -147,7 +152,8 @@ def center(request,section='resumen',pk=None,action=None):
         if section=='agrupado' and form is not None:
             selected={str(v) for v in (form['adicionales'].value() or [])}
             values['previous_rows']=[(pk,label,str(pk) in selected) for pk,label in form.fields['adicionales'].choices]
-            values['allocation_rows']=[(q,form[f'cuota_{q.pk}']) for q in form.cuotas]
+            parties={c.pk:contexto(c) for c in identificados(Credito.objects.filter(pk__in=[q.credito_id for q in form.cuotas]))}
+            values['allocation_rows']=[(q,form[f'cuota_{q.pk}'],parties[q.credito_id]) for q in form.cuotas]
         if section=='agrupado' and form is not None and form.is_bound and form.non_field_errors():
             recovery=tesoreria.recuperacion_empresa(request.user,pk,form.cleaned_data.get('referencia'),
                                                     form.cleaned_data.get('comprobante'))
@@ -156,7 +162,10 @@ def center(request,section='resumen',pk=None,action=None):
         c=values.get('credito')
         if c is not None:
             from gestion_creditos.services.indicadores_v1 import universo
-            group=universo().filter(pk=c.pk).values_list('grupo',flat=True).first() or 0
+            named=identificados(universo().filter(pk=c.pk)).get()
+            group=named.grupo or 0
+            values['party']=contexto(named)
+            values['cuotas_abiertas']=c.tabla_amortizacion.filter(pagada=False).order_by('numero_cuota').values('numero_cuota','fecha_vencimiento','valor_cuota')
             values['file_url']=BASE+f'empresas/{group}/creditos/{c.pk}/'
         if section=='agrupado' and pk is not None:
             values['company_url']=BASE+f'empresas/{pk}/'
@@ -178,8 +187,20 @@ def center(request,section='resumen',pk=None,action=None):
     acts=Acta.objects.filter(actor=request.user).order_by('-pk')
     term=request.GET.get('q','').strip()[:80]
     if section in ('individual','cancelaciones'):
-        qs=Credito.objects.filter(estado__in=('ACTIVO','EN_MORA')).order_by('-pk')
+        qs=identificados(Credito.objects.filter(estado__in=('ACTIVO','EN_MORA'))).order_by('-pk')
         if section=='cancelaciones':qs=qs.filter(linea='LIBRANZA',detalle_libranza__es_prestador_servicios=False)
+        if section=='individual':
+            from .cartera_v2 import narrow
+            token=request.GET.get('seleccion')
+            if token:
+                saved=request.session.get('cartera_consultas',{}).get(token)
+                if not saved or saved[0]<time.time():return HttpResponseBadRequest('La búsqueda privada caducó.')
+                qs=narrow(qs,saved[1],request.user.has_perm('gestion_creditos.view_identity_documents'))
+            company=request.GET.get('empresa','')
+            if company:
+                if not company.isascii() or not company.isdigit() or len(company)>18:return HttpResponseBadRequest('Empresa inválida.')
+                qs=qs.filter(grupo=int(company))
+            ctx['company_choices']=Empresa.objects.filter(pk__in=identificados(Credito.objects.filter(estado__in=('ACTIVO','EN_MORA'))).values('grupo')).order_by('nombre')
         if term:
             condition=Q(numero_credito__icontains=term)
             if term.isascii() and term.isdigit() and len(term)<19:condition |= Q(pk=int(term))
@@ -215,7 +236,7 @@ def center(request,section='resumen',pk=None,action=None):
     if sort not in ('','asc','desc'): return HttpResponseBadRequest('Orden no permitido.')
     if sort: qs=qs.order_by(('-' if sort=='desc' else '')+field,'pk')
     page=Paginator(qs,size).get_page(request.GET.get('page'))
-    params={'q':term,'filas':size,'orden':sort}
+    params={'q':term,'filas':size,'orden':sort,**{k:request.GET[k] for k in ('empresa','seleccion') if request.GET.get(k)}}
     order_query=request.GET.copy()
     order_query['orden']='desc' if sort=='asc' else 'asc'
     order_query.pop('page',None)

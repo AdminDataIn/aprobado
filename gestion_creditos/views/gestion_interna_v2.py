@@ -98,8 +98,8 @@ def panel(request, area):
                     columns=('Empresa','Créditos','Clientes en la empresa','Obligación del período','Recaudo','Pendiente','Vencido','Mora máxima (días)')
                     keys=('empresa_nombre_reporte','creditos','clientes','obligacion_periodo','recaudo_periodo','total_pendiente','total_vencido','mora_maxima')
                 else:
-                    columns=('Crédito','Empresa','Cuota','Vencimiento','Pendiente','Cuota COP','Pagado COP','Estado')
-                    keys=('numero_credito','empresa','numero_cuota','fecha_vencimiento','valor_pendiente','valor_cuota','monto_pagado','estado_label')
+                    columns=('Crédito','Titular','Empresa','Cuota','Vencimiento','Pendiente','Cuota COP','Pagado COP','Estado')
+                    keys=('numero_credito','cliente','empresa','numero_cuota','fecha_vencimiento','valor_pendiente','valor_cuota','monto_pagado','estado_label')
                 rows=[tuple(r[k] for k in keys) for r in ctx['pagina_obligaciones']]
                 if ctx['vista_obligaciones']=='empresa':
                     rows.append(('Total filtrado',summary['creditos'],None,*(summary[k] for k in keys[3:])))

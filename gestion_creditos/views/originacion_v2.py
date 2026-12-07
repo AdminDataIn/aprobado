@@ -304,11 +304,23 @@ def center(request,product=None,pk=None):
                 else:
                     ctx.update(holder=obj.nombre_completo, doc_type=obj.tipo_documento if identity else '',
                                doc_number=obj.numero_documento if identity else '')
+                if tab=='resumen' and identity:
+                    detail=getattr(obj,'detalle_libranza',None) if product==L else obj
+                    ctx['contacto']=[(label,getattr(detail,field,None)) for label,field in (
+                        ('Correo','correo_electronico' if product==L else 'correo'),
+                        ('Teléfono','telefono' if product==L else 'celular'),('Dirección','direccion'))]
                 ctx.update(case_ref=ctx['ref'], case_status=ctx['status'], company=ctx['empresa'],
                            counterpart=ctx.get('financial'), counterpart_label='Ver expediente financiero')
                 if product==L and operaciones_habilitadas() and obj.usuario_id!=request.user.pk and request.user.has_perm('gestion_creditos.change_credito'):
                     ctx['action']=('anular' if tab=='resumen' and obj.estado in ESTADOS_ANULABLES_POR_ERROR_DATOS else
                                    'desembolsar' if tab=='desembolso' and obj.estado=='PENDIENTE_TRANSFERENCIA' else None)
+                    if ctx['action']=='anular':
+                        from gestion_creditos.services.anulacion_credito import exigir_actor_anulacion, validar_ausencia_movimientos
+                        try:
+                            exigir_actor_anulacion(request.user)
+                            validar_ausencia_movimientos(obj)
+                        except (PermissionDenied,ValidationError):
+                            ctx['action']=None
                     if ctx['action']:
                         ctx['revision']=signing.dumps(revision(obj,request.user,ctx['action']),salt='v205c')
                 if product==P and tab=='aprobaciones' and obj.usuario_id!=request.user.pk and operaciones_habilitadas() and request.user.has_perms(GATE_PERMS):

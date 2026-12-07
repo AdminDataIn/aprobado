@@ -7,7 +7,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 from .indicadores_v1 import puede_consultar
 
-BASE = settings.STATIC_URL.rstrip('/') + '/consola_v2/r6/'
+BASE = settings.STATIC_URL.rstrip('/') + '/consola_v2/r7/'
 API = '/gestion/api/v1/indicadores/'
 
 def operaciones_habilitadas():

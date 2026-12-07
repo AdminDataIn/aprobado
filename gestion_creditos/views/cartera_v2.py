@@ -108,6 +108,9 @@ def find_holder(request):
         history[token]=[now+900,term]
         request.session['cartera_consultas']=history
         params['seleccion']=token
+    if request.POST.get('destino')=='individual':
+        if not request.user.has_perm('gestion_creditos.add_historialpago'):raise PermissionDenied
+        return HttpResponseRedirect(url(reverse('gestion:v2t-individual'),{k:v for k,v in params.items() if k in ('seleccion','empresa','filas')}))
     return HttpResponseRedirect(url(BASE+'cartera/',params))
 
 
@@ -255,11 +258,12 @@ def workspace(request,kind,grupo=None,credito=None,cuota=None):
                     from .reportes_v2 import workbook,adjunto
                     from gestion_creditos.services.reportes_v2 import Table,bounded,Refinar
                     try:
-                        rows=bounded(qs.order_by('pk').values_list('numero_credito','estado','fecha_desembolso','monto_aprobado'))
+                        from gestion_creditos.services.contexto_credito_v2 import contexto,identificados
+                        rows=bounded(identificados(qs).order_by('pk'))
                     except Refinar as exc:
                         ctx['error']=str(exc);return response(422)
-                    table=Table(('Crédito','Estado actual','Desembolso registrado (Bogotá)','Aprobado (COP)'),
-                        [(ref,state,dt.astimezone(ZONA).isoformat() if dt else None,amount) for ref,state,dt,amount in rows],
+                    table=Table(('Crédito','Titular','Empresa','Estado actual','Desembolso registrado (Bogotá)','Aprobado (COP)'),
+                        [(*contexto(c),c.estado,c.fecha_desembolso.astimezone(ZONA).isoformat() if c.fecha_desembolso else None,c.monto_aprobado) for c in rows],
                         'Misma selección de obligaciones; el aprobado no acredita el neto girado.')
                     labels=[(k,v) for k,v in p.items() if k not in ('seleccion','buscar','exportar')]
                     return adjunto(workbook(table,request.user,labels),'CARTERA_ADMIN_NO_REMITIR.xlsx')

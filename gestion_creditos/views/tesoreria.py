@@ -19,6 +19,8 @@ from gestion_creditos.models import calcular_hash_archivo
 from gestion_creditos.services import tesoreria_libranza as servicio
 
 
+
+
 def recuperacion_manual(actor, credito, referencia, archivo):
     detalle = getattr(credito,'detalle_libranza',None)
     if not servicio.es_operador(actor) or credito.linea != 'LIBRANZA' or not detalle or detalle.es_prestador_servicios:
@@ -88,6 +90,17 @@ class AgrupadoForm(TransferenciaForm):
             self.fields[f'cuota_{q.pk}'] = forms.DecimalField(required=False,min_value=Decimal('.01'),
                 max_value=maximo,decimal_places=2,max_digits=12,widget=forms.NumberInput(attrs={'placeholder':str(maximo)}),
                 label=f'{q.credito.numero_credito} · cuota {q.numero_cuota} · pendiente {maximo}')
+
+    def clean(self):
+        data = super().clean()
+        if self.data.get('seleccion_explicita') == '1':
+            selected = self.data.getlist('incluir_cuota')
+            eligible = {str(q.pk) for q in self.cuotas}
+            amounts = {k[6:] for k in self.data if k.startswith('cuota_') and self.data.get(k)}
+            if (len(set(selected)) != len(selected) or not set(selected) <= eligible
+                    or set(selected) != amounts):
+                raise forms.ValidationError('Revisa las cuotas seleccionadas y sus importes antes de continuar.')
+        return data
 
 
 @staff_member_required

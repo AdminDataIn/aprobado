@@ -13,6 +13,6 @@
 {% if tabs %}<div class="file-tabs" aria-label="Secciones">{% for key,label,href in tabs %}<a href="{{ href }}" {% if key == tab %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</div>{% endif %}
 {% if metrics %}<div class="cards">{% include 'cartera_v2/kpi.html' with label='Saldo pendiente según cuotas' metric=metrics.cartera_plan %}{% include 'cartera_v2/kpi.html' with label='Saldo registrado' metric=metrics.cartera_cabecera %}{% include 'cartera_v2/kpi.html' with label='Vencido según calendario' metric=metrics.mora_contractual %}{% include 'cartera_v2/kpi.html' with label='Recaudo aplicado' metric=metrics.recaudo_aplicado %}</div>{% endif %}
 {% if level == 'empresas' or level == 'cartera' or level == 'empresa' %}{% include 'cartera_v2/directory.html' %}{% else %}{% include 'cartera_v2/file.html' %}{% endif %}
-{% if export_url %}<a class="btn" hx-boost="false" href="{{ export_url }}">Exportar selección · Excel</a>{% endif %}
+
 {% if pager %}{% include "consola_v2/pager.html" %}{% endif %}
 {% endif %}</div>

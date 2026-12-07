@@ -106,3 +106,22 @@ nav.folio{box-sizing:border-box;padding:12px 16px;align-items:center}
 #treasury .treasury-controls .row :is(input,textarea){width:100%}
 #treasury .treasury-form .fieldgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))}
 #treasury table caption{text-align:left;font-weight:700;padding:.6rem .75rem}
+/* Controles de consulta y revisión: usan los mismos elementos en ambos temas. */
+.theme-toggle,.soft-close,.account summary,.excel,.account-detail,.exception summary{display:inline-flex;align-items:center;gap:.45rem}
+.theme-toggle,.soft-close{min-height:36px;padding:6px 10px;border:1px solid currentColor;border-radius:6px;cursor:pointer}
+.theme-toggle{background:transparent;color:inherit}.theme-toggle svg:last-child,.dark-rail .theme-toggle svg:first-child{display:none}.dark-rail .theme-toggle svg:last-child{display:block}
+.pm-dialog{width:min(920px,94vw);max-height:88dvh;box-sizing:border-box;padding:0;overflow:auto;border:1px solid #a6bac8;border-radius:8px;background:#fff;color:#17394b}
+.pm-dialog::backdrop{background:rgba(11,26,41,.55)}body:has(.pm-dialog[open]){overflow:hidden}
+.pm-dialog header{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:1rem;position:sticky;top:0;background:inherit;z-index:1;border-bottom:1px solid #bdccd5}
+.pm-dialog>.scroll{padding:0 1rem 1rem;max-height:58dvh;overflow:auto}.pm-dialog h2{margin:0}
+.soft-close,.exception summary,.exception .primary{color:#842637;background:#fff0f1;border:1px solid #c48691}
+.dark-rail .pm-dialog{background:#172d38;color:#eff6fa}.dark-rail .soft-close,.dark-rail .exception summary{color:#ffd8df;background:#502a35}
+.excel,.btn.excel{background:#16684d;color:white;border-color:#16684d}.mora-importe{color:#9a4421;font-weight:700}.dark-rail .mora-importe{color:#ffc295}
+.dialog-stats,.pm-person,.pm-section,.rank-control{padding:.8rem 1rem}.dialog-stats{display:flex;gap:1.25rem;flex-wrap:wrap}.dialog-stats span,.dialog-stats b{display:block}
+.dialog-stats b{font-size:1.1rem;font-variant-numeric:tabular-nums}.share-legend:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.3rem .7rem;padding:.5rem 1rem}.share-legend dt{border-inline-start:5px solid;padding-inline-start:.5rem}.share-legend dd{text-align:right;font-variant-numeric:tabular-nums;margin:0}
+[data-allocation][hidden]{display:none}[data-allocation] input[type=number]:disabled{opacity:.55}.exception summary{padding:8px 14px;cursor:pointer;border-radius:6px}.pm-person dd{overflow-wrap:anywhere}
+@media(max-width:600px){.pm-dialog header{padding:.65rem;gap:.5rem}.pm-dialog header h2{font-size:1rem}.dialog-stats{gap:.65rem}.rank-control{display:grid}}
+#rail-theme{margin-inline-start:auto;flex-shrink:0}#rail-theme+.account{margin-inline-start:.5rem}
+[data-distribution] .refactions{align-items:end;gap:.5rem}[data-distribution] button,.pm-dialog [data-delta]{min-height:36px;border:1px solid #98b2c3;background:transparent;color:inherit;border-radius:5px;padding:.35rem .7rem;font:inherit;cursor:pointer}
+[data-distribution] button:disabled,.pm-dialog [data-delta]:disabled{opacity:.55;cursor:default}.secondary-line{display:block}.mora-importe,.dialog-stats b{font-variant-numeric:tabular-nums}
+meter{accent-color:#167e69;height:.65rem;min-width:4rem;border-radius:1rem}meter::-webkit-meter-bar{border:0;background:#d7e4eb}meter::-webkit-meter-optimum-value{background:#197665;border-radius:1rem}

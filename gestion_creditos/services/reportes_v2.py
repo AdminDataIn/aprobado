@@ -85,10 +85,19 @@ def project(key, qs, since, cut, observed, user, *, company=None, product=None, 
         rows=bounded(cartera_v2.directory(qs,'','','id'))
         cartera_v2.enrich(rows,qs,group=True,today=today,since=since,cutoff=end)
         top=sorted((r for r in rows if r['saldo'] is not None),key=lambda r:-r['saldo'])[:8]
+        chart=dict(labels=[r['empresa'] for r in top], values=[r['saldo'] for r in top])
+        if rows and all(r['saldo'] is not None and r['saldo'] >= 0 for r in rows):
+            total=sum(r['saldo'] for r in rows)
+            if total > 0:
+                labels,values=list(chart['labels']),list(chart['values'])
+                if len(rows)>len(top):
+                    labels.append(f'Otras empresas ({len(rows)-len(top)} grupos)')
+                    values.append(total-sum(values))
+                chart['participacion']=dict(labels=labels,values=values,total=total,partes=True)
         return Table(('Empresa','Créditos','Abiertos','Saldo informado · COP','Saldo cuotas · COP','Vencido · COP','Aplicado · COP'),
                      [(r['empresa'],r['creditos'],r['abiertos'],r['saldo'],r['plan'],r['vencido'],r['aplicado']) for r in rows],
                      'Gráfica: hasta ocho mayores saldos informados conocidos. Tabla: todos los grupos, incluido Sin empresa. Aplicaciones por período.',
-                     {i:('empresa',r['grupo'] or 0) for i,r in enumerate(rows)},dict(labels=[r['empresa'] for r in top],values=[r['saldo'] for r in top]),
+                     {i:('empresa',r['grupo'] or 0) for i,r in enumerate(rows)},chart,
                      chart_notice=('No hay empresas con saldo informado.' if not top else
                                    'Todos los saldos representados son cero.' if all(r['saldo']==0 for r in top) else ''))
     if key=='geografia':

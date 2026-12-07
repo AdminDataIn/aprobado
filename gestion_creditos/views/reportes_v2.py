@@ -1,4 +1,6 @@
 """Administrative staging views. No reporting request writes or contacts a provider."""
+from dataclasses import replace
+from gestion_creditos.services.contexto_credito_v2 import participantes
 from calendar import monthrange
 from datetime import date
 from decimal import Decimal
@@ -195,7 +197,8 @@ def center(request,section='financieros',download=False):
                        catalog=url(BASE+'catalogo/',{k:common[k] for k in ('producto','desde','corte')}),
                        portfolio=url(BASE+'cartera/',{k:common[k] for k in ('producto','desde','corte','empresa')}))
             table=reports.project(key,qs,since,cut,observed,user,company=company,product=product,credit=credit,cohort=cohort)
-            fingerprint=sha256(json.dumps([user.pk,section,focus,table.columns,table.rows,table.note],
+            parties=participantes(key,table,qs)
+            fingerprint=sha256(json.dumps([user.pk,section,focus,table.columns,table.rows,parties,table.note],
                 ensure_ascii=False,sort_keys=True,default=str).encode()).hexdigest()
             if download:
                 try:
@@ -207,6 +210,12 @@ def center(request,section='financieros',download=False):
                     return respond(409)
                 labels=[('Informe',menu[key]),('Producto',PRODUCTS.get(product,'Todos')),('Corte Bogotá',cut),('Desde',since or 'Todo'),
                         ('Empresa ID',company or 'Todas'),('Crédito ID',credit or 'Todos'),('Cohorte',cohort or 'Todas')]
+                if parties is not None:
+                    idx=table.columns.index('Crédito')
+                    technical=key!='recaudo'
+                    columns=tuple('ID crédito' if j==idx and technical else h for j,h in enumerate(table.columns))
+                    table=replace(table,columns=columns+(('Crédito',) if technical else ())+('Titular','Empresa'),
+                        rows=[tuple(row)+(party if technical else party[1:]) for row,party in zip(table.rows,parties)])
                 return adjunto(workbook(table,user,labels),f'ADMIN_{key}_{cut}_NO_REMITIR.xlsx')
             money_start={'asientos':4,'recaudo':1}.get(key)
             indexes=list(range(len(table.rows)))
@@ -230,7 +239,7 @@ def center(request,section='financieros',download=False):
                 ctx['totals']=[sum((r[i] for r in table.rows),Decimal(0)) if all(r[i] is not None for r in table.rows) else None
                                for i in range(money_start,len(table.columns))]
             rows=[(table.rows[i],rowlink(table.links[i],common) if i in table.links else None) for i in page]
-            ctx.update(table=table,rows=rows,page=page,
+            ctx.update(table=table,rows=rows,display_rows=[(*r,parties[i] if parties is not None else None) for r,i in zip(rows,page)],page=page,
                        prev=url(pageurl,focus,pagina=page.number-1) if page.has_previous() else None,
                        nxt=url(pageurl,focus,pagina=page.number+1) if page.has_next() else None,
                        export=url(pageurl+'exportar/',focus,revision=signing.dumps(fingerprint,salt=SALT)),
