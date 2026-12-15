@@ -1,10 +1,28 @@
 {% load consola_lab %}
 <div id="view" data-level="{{ level }}" data-section="{% if level == 'cartera' or origin == 'cartera' %}cartera{% else %}empresas{% endif %}" data-home="{{ home }}" data-catalog="{{ catalog }}" data-directory="{{ directory }}" data-portfolio="{{ portfolio }}" hx-boost="true" hx-target="#principal" hx-swap="innerHTML" hx-push-url="true" hx-history="false" hx-indicator=".pending">
 <div class="trail" aria-label="Ruta de navegación">{% for name,href in crumbs %}{% if not forloop.last %}<a href="{{ href }}">{{ name }}</a><span>/</span>{% else %}<b aria-current="page">{{ name }}</b>{% endif %}{% endfor %}</div>
-<header class="pagehead"><div><span class="eyebrow"><i></i> {% if credit %}EXPEDIENTE FINANCIERO{% else %}CONTROL DE CARTERA{% endif %}</span>{% if credit %}{% include 'consola_v2/titular.html' %}{% else %}<h1>{{ title }}</h1>{% endif %}<p>{% if credit %}{% elif level == 'empresa' %}{% if org %}Empresa #{{ org.pk }} · Convenio {% if org.convenio_activo %}activo{% else %}inactivo{% endif %}{% endif %}{% elif level == 'empresas' %}Empresas con créditos en la selección{% else %}Obligaciones del Core{% endif %}</p></div>
-{% if credit %}<div class="dossier21"><span class="tag21">{{ credit.get_estado_display }}</span><b>{{ product }}</b><span>Originación {{ credit.fecha_solicitud|date:'d/m/Y' }}</span><span>Saldo {{ credit.saldo_pendiente|cop }}</span>{% if schedule.total %}<span>{{ schedule.pending }} cuotas pendientes · {{ schedule.overdue }} vencidas</span>{% else %}<span>Sin plan registrado</span>{% endif %}{% if schedule.upcoming %}<span>Próximo vencimiento {{ schedule.upcoming|date:'d/m/Y' }}</span>{% endif %}<span>Aprobado <strong>{{ credit.monto_aprobado|cop }}</strong></span></div>{% endif %}
-{% if credit and tab != 'conciliacion' %}<nav class="refactions" aria-label="Tesorería del crédito">{% if manual_contextual %}<a class="btn" href="{{ management }}" hx-boost="false">Pago individual o parcial</a>{% endif %}{% if grouped %}<a class="btn" href="{{ grouped }}" hx-boost="false">Pago agrupado</a>{% endif %}{% if cancel %}<a class="btn" href="{{ cancel }}" hx-boost="false">Cancelación anticipada</a>{% endif %}</nav>{% endif %}
-{% if grouped and not credit %}<a class="btn" hx-boost="false" href="{{ grouped }}">Registro de pago agrupado ↗</a>{% endif %}</header>
+{% if credit %}
+<header class="case-heading money-case">
+<div class="case-avatar" aria-hidden="true">{{ initials }}</div>
+<div class="case-title"><span class="eyebrow">EXPEDIENTE FINANCIERO</span>
+<h1>{{ holder }}</h1><p>{{ company|default:'Sin empresa registrada' }} · {{ product }}{% if doc_number %} · {{ doc_type }} {{ doc_number }}{% endif %}</p>
+<p>Crédito <strong>{{ credit.numero_credito }}</strong> <span class="status-chip {% if credit.estado == 'ACTIVO' %}positive{% endif %}">{{ credit.get_estado_display }}</span>
+{% if case_ref and case_ref != credit.numero_credito %} · Solicitud {{ case_ref }}{% endif %}</p>
+<small>Originación {{ credit.fecha_solicitud|date:'d/m/Y' }}</small></div>
+<nav class="case-tools" aria-label="Acciones del crédito">
+{% if tab != 'conciliacion' %}{% if manual_contextual %}<a class="btn primary" href="{{ management }}" hx-boost="false">Pago individual o parcial</a>{% endif %}
+{% if grouped %}<a class="btn" href="{{ grouped }}" hx-boost="false">Pago agrupado</a>{% endif %}
+{% if cancel %}<a class="btn" href="{{ cancel }}" hx-boost="false">Cancelación anticipada</a>{% endif %}{% endif %}
+{% if counterpart %}<a hx-boost="false" href="{{ counterpart }}">{{ counterpart_label }} →</a>{% endif %}</nav></header>
+<dl class="money-strip">
+<div><dt>Saldo registrado · COP</dt><dd>{{ credit.saldo_pendiente|cop }}</dd></div>
+<div><dt>Monto aprobado · COP</dt><dd>{{ credit.monto_aprobado|cop }}</dd></div>
+{% if schedule.total %}<div><dt>Cuotas pendientes</dt><dd>{{ schedule.pending }}</dd>{% if schedule.upcoming %}<small>Próxima: {{ schedule.upcoming|date:'d/m/Y' }}</small>{% endif %}</div>
+<div {% if schedule.overdue %}class="attention"{% endif %}><dt>Cuotas vencidas</dt><dd>{{ schedule.overdue }}</dd></div>
+{% else %}<div><dt>Cuotas</dt><dd>Sin plan registrado</dd></div>{% endif %}</dl>
+{% else %}<header class="pagehead"><div><span class="eyebrow">CONTROL DE CARTERA</span><h1>{{ title }}</h1>
+<p>{% if level == 'empresa' %}{% if org %}Empresa #{{ org.pk }} · Convenio {% if org.convenio_activo %}activo{% else %}inactivo{% endif %}{% endif %}{% elif level == 'empresas' %}Empresas con créditos en la selección{% else %}Obligaciones del Core{% endif %}</p></div>
+{% if grouped %}<a class="btn" hx-boost="false" href="{{ grouped }}">Registro de pago agrupado ↗</a>{% endif %}</header>{% endif %}
 {% if level == 'empresa' %}<nav class="case-links"><a hx-boost="false" href="{% url 'gestion:v2-obligaciones' %}{% if org %}?empresa={{ org.nombre|urlencode }}{% endif %}">Obligaciones pendientes por gestionar →</a></nav>{% endif %}
 <div class="scope"><span><i class="bluedot"></i>{{ filters.producto|default:'Todos los productos' }}</span><span>Saldos: {{ cut|date:'d/m/Y' }}</span><span>Flujos: {{ since|date:'d/m/Y'|default:'primer registro' }} a {% if filters.recaudo_hasta %}{{ filters.recaudo_hasta }}{% else %}{{ cut|date:'d/m/Y' }}{% endif %}</span></div>
 <p role="status" class="htmx-indicator pending">Consultando…</p><div class="network-error notice" role="alert" hidden>No se pudo actualizar la consulta. <a hx-boost="false" href="{{ request.get_full_path }}">Volver a cargar</a></div>

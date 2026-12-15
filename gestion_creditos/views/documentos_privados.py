@@ -10,7 +10,10 @@ def descargar_documento(request, recurso, objeto_id, tipo):
     try:
         if not request.user.is_authenticated or not request.user.is_active:
             raise PermissionDenied
-        response = respuesta_documental(resolver_documento(request.user, recurso, objeto_id, tipo))
+        archivo = resolver_documento(request.user, recurso, objeto_id, tipo)
+        response = respuesta_documental(
+            archivo, comprobante_pago=(recurso == 'pago' and tipo == 'comprobante'),
+        )
     except (PermissionDenied, Http404):
         # No confirmar existencia de objetos ajenos; tampoco cachear errores.
         response = HttpResponse(status=404)

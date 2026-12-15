@@ -1,4 +1,5 @@
 import htmx from 'htmx.org';
+import './wait.js';
 import {Chart,Filler,LineController,LineElement,PointElement,BarController,BarElement,CategoryScale,LinearScale,Tooltip,DoughnutController,ArcElement,Legend} from 'chart.js';
 import './shell';
 import {paintMap} from './territorio';
@@ -17,7 +18,7 @@ Chart.defaults.borderColor='#e0e8ed';
 let update=false;
 const motion=()=>matchMedia('(prefers-reduced-motion: reduce)').matches?false:{duration:update?520:1020};
 let chart,trend,periodKey,frame;
-const palette=['#1464c0','#047b68','#aa590a','#8048ad'];
+const palette=['#1365ef','#009b85','#f59a16','#914be5'];
 const payload=id=>JSON.parse(document.getElementById(id)?.textContent || '{}');
 function schedule(){cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>sync());}
 const monthFormat=['long','short'].map(month=>new Intl.DateTimeFormat('es-CO',{month,timeZone:'UTC'}));
@@ -25,6 +26,10 @@ function monthName(key,short=false){
  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(key))return key;
  const label=monthFormat[Number(short)].format(new Date(key+'-01T00:00:00Z'));
  return label[0].toUpperCase()+label.slice(1)+' '+key.slice(0,4);
+}
+function fitCategories(canvas,labels){
+ const lines=Math.max(1,...labels.map(x=>wrapLabel(x).length));
+ canvas.parentElement.style.minHeight=(44+labels.length*Math.max(42,18*lines+12))+'px';
 }
 function wrapLabel(value){
  const lines=[''];for(const word of String(value).split(/\s+/)){const i=lines.length-1;if(lines[i]&&lines[i].length+word.length>22)lines.push(word);else lines[i]+=(lines[i]?' ':'')+word}
@@ -94,15 +99,15 @@ function sync(force=false){
     if(['flujos','colocacion','solicitudes'].includes(series.key)){
       scales.x.ticks={callback:function(i){return monthName(series.labels[i],true)+(series.partial?.[i]?' *':'')}};
     }
-    if(stacked){datasets.splice(0,datasets.length,...payload('composition-data').labels.map((label,i)=>({label,data:series.labels.map(m=>months[m]?.values[i]??null),backgroundColor:palette[i],maxBarThickness:48})));scales.x.stacked=scales.y.stacked=true;}
+    if(stacked){datasets.splice(0,datasets.length,...payload('composition-data').labels.map((label,i)=>({label,data:series.labels.map(m=>months[m]?.values[i]??null),backgroundColor:palette[i],borderWidth:0.5,borderColor:Chart.defaults.borderColor,maxBarThickness:48})));scales.x.stacked=scales.y.stacked=true;}
     if(secondary.length){datasets.push({type:'line',label:'Créditos',data:secondary,yAxisID:'count',order:-1,borderColor:'#c27b22',pointRadius:3,spanGaps:false});
       scales.count={position:'right',beginAtZero:true,title:{display:true,text:'Créditos'},ticks:{precision:0},grid:{drawOnChartArea:false}};}
     const horizontal=['empresas','estados'].includes(series.key);
-    if(horizontal){scales.x=scales.y;scales.y={grid:{display:false},ticks:{autoSkip:false,callback:function(i){return wrapLabel(this.getLabelForValue(i))}}};flow.parentElement.classList.add('ranking-chart')}
+    if(horizontal){fitCategories(flow,labels);scales.x=scales.y;scales.y={grid:{display:false},ticks:{autoSkip:false,callback:function(i){return wrapLabel(this.getLabelForValue(i))}}};flow.parentElement.classList.add('ranking-chart')}
     const area=series.key==='solicitudes';
     if(area)Object.assign(datasets[0],{fill:'origin',borderColor:'#087e75',backgroundColor:'rgba(8,126,117,.20)',pointRadius:4,spanGaps:false,tension:0});
     trend=new Chart(flow,{type:area?'line':'bar',data:{labels,datasets},options:{indexAxis:horizontal?'y':'x',responsive:true,maintainAspectRatio:false,animation:motion(),scales,interaction:{mode:"index",intersect:false},onClick:(_,items)=>{const index=items[0]?.index;if(index==null)return;if(stacked)chooseMonth(series.labels[index]);else if(series.links?.[index])location.assign(series.links[index])},
-      plugins:{legend:{display:stacked||!!secondary.length,labels:{usePointStyle:true,pointStyle:'circle'}},tooltip:{callbacks:{label:i=>i.dataset.label+': '+fmt(i.raw,i.dataset.yAxisID==='count'?'créditos':unit),footer:items=>{const m=stacked&&months[series.labels[items[0]?.dataIndex]];return !m?'':m.partes?'Total aplicado: '+pesos.format(m.total):'Diferencia de conciliación: '+(m.residual==null?'Sin dato':pesos.format(m.residual))}}}}}});
+      plugins:{legend:{display:stacked||!!secondary.length,labels:{usePointStyle:true,pointStyle:'circle',padding:16,font:{size:13,weight:650}}},tooltip:{callbacks:{label:i=>i.dataset.label+': '+fmt(i.raw,i.dataset.yAxisID==='count'?'créditos':unit),footer:items=>{const m=stacked&&months[series.labels[items[0]?.dataIndex]];return !m?'':m.partes?'Total aplicado: '+pesos.format(m.total):'Diferencia de conciliación: '+(m.residual==null?'Sin dato':pesos.format(m.residual))}}}}}});
   }
   if(selected==='reportes'){
     const key=view.dataset.reportSection;
@@ -126,6 +131,7 @@ function sync(force=false){
     if(share)labels.forEach((name,i)=>{const term=document.createElement('dt'),amount=document.createElement('dd');term.textContent=name;term.style.borderInlineStartColor=colors[i];amount.textContent=pesos.format(values[i]);const pct=document.createElement('small');pct.textContent=Intl.NumberFormat('es-CO',{style:'percent',maximumFractionDigits:1}).format(Number(values[i])/Number(total));amount.append(pct);legend.append(term,amount)});
     canvas.setAttribute('aria-label',share?'Participación sobre saldo informado, valores en la leyenda':'Mayores saldos informados por empresa');
   }
+  canvas.parentElement.style.minHeight='';
   if(partes===true){
     const center={id:'central',afterDraw(c){const arc=c.getDatasetMeta(0).data[0];if(!arc||total==null)return;
       const g=c.ctx;g.save();g.fillStyle=Chart.defaults.color;g.font='bold 13px Jakarta, sans-serif';g.textAlign='center';g.textBaseline='middle';if(share){g.font='12px Jakarta, sans-serif';g.fillText('Saldo informado',arc.x,arc.y-22);g.font='bold 20px Jakarta, sans-serif'}g.fillText(pesos.format(total),arc.x,arc.y,arc.innerRadius*1.75);g.restore()}};
@@ -136,6 +142,7 @@ function sync(force=false){
           label:i=>i.label+': '+pesos.format(i.raw)}}}}});
     return;
   }
+  fitCategories(canvas,labels);
   chart=new Chart(canvas,{type:'bar',data:{labels,datasets:[{data:values.map(v=>v===null?null:Number(v)),
     backgroundColor:palette,maxBarThickness:18,borderRadius:5}]},
     options:{indexAxis:'y',animation:motion(),responsive:true,maintainAspectRatio:false,
@@ -146,14 +153,12 @@ function sync(force=false){
 document.addEventListener('htmx:beforeCleanupElement',e=>{
  for(const c of [chart,trend])if(c?.canvas && e.detail.elt.contains(c.canvas))c.destroy();
 });
-const activeReads=new Set();
-document.addEventListener('htmx:beforeRequest',e=>{
- if(e.detail.requestConfig?.verb?.toLowerCase()!=='get')return;
- activeReads.add(e.detail.xhr);document.querySelector('main')?.setAttribute('aria-busy','true');
-});
-document.addEventListener('htmx:afterRequest',e=>{
- activeReads.delete(e.detail.xhr);
- if(!activeReads.size)document.querySelector('main')?.removeAttribute('aria-busy');
+document.addEventListener('click',event=>{
+ const trigger=event.target.closest('[data-reason]');
+ if(!trigger)return;
+ const modal=document.getElementById(trigger.dataset.reason);
+ modal.addEventListener('close',()=>trigger.focus(),{once:true});
+ modal.showModal();
 });
 document.addEventListener('pointerover',e=>{const d=e.target.closest('.kpi .method');if(d&&e.pointerType==='mouse')d.open=true});
 document.addEventListener('pointerout',e=>{const d=e.target.closest('.kpi .method');if(d&&!d.contains(e.relatedTarget)&&!d.contains(document.activeElement))d.open=false});
@@ -173,24 +178,79 @@ document.addEventListener('submit',event=>{
 });
 window.addEventListener('pageshow',()=>document.querySelectorAll('#principal form[aria-busy]').forEach(f=>f.removeAttribute('aria-busy')));
 document.addEventListener('click',async e=>{
- const button=e.target.closest('[data-preview]');if(!button)return;
- const dlg=document.getElementById('doc-review'),href=new URL(button.dataset.preview,location.origin);
- if(!dlg||href.origin!==location.origin||dlg.open)return;
- const status=dlg.querySelector('[role=status]'),view=dlg.querySelector('.doc-view'),ctrl=new AbortController();
- dlg.addEventListener('close',()=>{ctrl.abort();view.replaceChildren();button.focus()},{once:true});
- dlg.showModal();status.textContent='Consultando documento…';
- try{
-  const res=await fetch(href,{method:'HEAD',cache:'no-store',redirect:'error',signal:ctrl.signal});
-  const mime=res.headers.get('Content-Type')?.split(';')[0];
-  if(!res.ok||!res.headers.get('Cache-Control')?.includes('no-store')||!['application/pdf','image/jpeg','image/png','image/webp'].includes(mime))throw Error();
-  if(mime==='application/pdf'){
-   const a=document.createElement('a');a.href=href.href;a.target='_blank';a.rel='noopener noreferrer';
-   a.className='btn';a.textContent='Abrir PDF privado';view.replaceChildren(a);
-   status.textContent='PDF protegido. Ábrelo en el visor del navegador o utiliza la descarga.';return;
+ const button=e.target.closest('[data-preview]');
+ const dlg=document.getElementById('doc-review');
+ if(!button||!dlg||dlg.open)return;
+ const href=new URL(button.dataset.preview,location.origin);
+ if(href.origin!==location.origin||href.protocol!==location.protocol)return;
+ const status=dlg.querySelector('[role=status]'),view=dlg.querySelector('.doc-view');
+ const ctrl=new AbortController(),{signal}=ctrl;
+ let imageURL;
+ function cleanup(){
+  ctrl.abort();
+  view.replaceChildren();
+  view.removeAttribute('aria-busy');
+  if(imageURL)URL.revokeObjectURL(imageURL);
+ }
+ dlg.addEventListener('close',()=>{cleanup();button.focus()},{signal});
+ dlg.addEventListener('htmx:beforeCleanupElement',cleanup,{signal});
+ window.addEventListener('pagehide',()=>{dlg.close();cleanup()},{signal});
+ function actions(label){
+  const row=document.createElement('div');
+  row.className='refactions';
+  if(label){
+   const open=document.createElement('a');
+   open.href=href.href;open.target='_blank';open.rel='noopener noreferrer';
+   open.className='btn';open.textContent=label;row.append(open);
   }
+  const download=document.createElement('a');
+  download.href=href.href;download.download='';download.textContent='Descargar';
+  download.className='r-download';row.append(download);
+  return row;
+ }
+ dlg.showModal();
+ status.textContent='Consultando documento…';
+ view.setAttribute('aria-busy','true');
+ try{
+  // Un solo GET: la imagen se decodifica desde la misma respuesta que se valida.
+  const res=await fetch(href,{mode:'same-origin',cache:'no-store',redirect:'manual',signal});
+  if(signal.aborted)return;
+  const mime=res.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
+  if(res.type==='opaqueredirect'||res.redirected||res.status===401||res.status===403||mime==='text/html'&&res.ok){
+   status.textContent='No se pudo verificar el acceso. Revisa tu sesión y tus permisos.';return;
+  }
+  if(res.status===404){status.textContent='Documento no encontrado o sin acceso.';return}
+  const cache=res.headers.get('Cache-Control')?.toLowerCase().split(',').map(s=>s.trim());
+  const disposition=res.headers.get('Content-Disposition')?.split(';')[0].trim().toLowerCase();
+  if(res.status!==200||!cache?.includes('private')||!cache.includes('no-store')||
+     !['inline','attachment'].includes(disposition))throw Error();
+  if(disposition==='attachment'||!['application/pdf','image/jpeg','image/png','image/webp'].includes(mime)){
+   status.textContent='El archivo no admite vista previa o está dañado.';
+   view.replaceChildren(actions());return;
+  }
+  if(mime==='application/pdf'){
+   const pdf=await res.blob();
+   const header=await pdf.slice(0,5).text();
+   if(signal.aborted)return;
+   if(header!=='%PDF-')throw Error();
+   status.textContent='PDF privado disponible en una pestaña nueva.';
+   view.replaceChildren(actions('Abrir PDF privado'));return;
+  }
+  const image=await res.blob();
+  if(signal.aborted)return;
   const el=document.createElement('img');
-  el.title=el.alt='Comprobante privado';el.referrerPolicy='no-referrer';el.src=href.href;view.replaceChildren(el);status.textContent='';
- }catch{if(!ctrl.signal.aborted)status.textContent='Vista previa no disponible. Utiliza la descarga autorizada.'}
+  el.alt='Comprobante privado';
+  imageURL=URL.createObjectURL(image);
+  el.src=imageURL;
+  await el.decode();
+  if(signal.aborted)return;
+  view.replaceChildren(actions('Abrir imagen original'),el);
+  status.textContent='Imagen cargada.';
+ }catch{
+  if(!signal.aborted)status.textContent='No se pudo cargar el documento. Intenta de nuevo.';
+ }finally{
+  if(!signal.aborted)view.removeAttribute('aria-busy');
+ }
 });
 const pending=new WeakMap();
 document.addEventListener('input',async e=>{

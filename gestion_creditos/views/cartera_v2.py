@@ -351,7 +351,7 @@ def workspace(request,kind,grupo=None,credito=None,cuota=None):
                         if request.user.has_perm('gestion_creditos.view_identity_documents'):
                             ctx['docs']=reverse('gestion:credito_documentacion',args=[c.pk])
                     elif tab=='historial':
-                        ctx['rows']=data_page(ctx,HistorialEstado.objects.filter(credito=c).order_by('-fecha','-pk').values('pk','fecha','estado_anterior','estado_nuevo'),p,'pagina',request.path)
+                        ctx['rows']=data_page(ctx,HistorialEstado.objects.filter(credito=c).order_by('-fecha','-pk'),p,'pagina',request.path)
                     else:
                         ctx['bridge']=puente(c,today)
                         if tab=='conciliacion':

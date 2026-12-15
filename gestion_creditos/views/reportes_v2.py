@@ -23,6 +23,7 @@ from openpyxl import Workbook
 from gestion_creditos.models import CierreCarteraSME, Credito, Empresa
 from gestion_creditos.services import reportes_v2 as reports, sme_mensual
 from gestion_creditos.services.facilidat_xlsx import _bytes, _control, _filas_internas
+from gestion_creditos.services.indicadores_catalogo import CATALOGO
 from gestion_creditos.services.indicadores_v1 import universo
 from gestion_creditos.services.reporte_sme import ZONA, cierre_solo_lectura
 from gestion_creditos.services.tesoreria_libranza import es_operador
@@ -113,6 +114,8 @@ def lookup(request,kind):
 
 def rowlink(item,p):
     kind,*ids=item
+    if kind=='indicador':
+        return rowlink(('informe', reports.DETAILS[ids[0]][0]), {**p, 'indicador':ids[0]})
     if kind=='mes':
         start=ids[0]
         last=start.replace(day=monthrange(start.year,start.month)[1])
@@ -161,7 +164,8 @@ def center(request,section='financieros',download=False):
             if section=='centrales':
                 sme(request,ctx)
                 return respond()
-            if set(q)-{'producto','desde','corte','empresa','credito','informe','pagina','filas','orden','cohorte',*(['revision'] if download else [])} or any(len(q.getlist(k))!=1 for k in q):
+            if set(q)-{'producto','desde','corte','empresa','credito','informe','pagina','filas','orden','cohorte',
+                       'indicador','origen',*(['revision'] if download else [])} or any(len(q.getlist(k))!=1 for k in q):
                 raise ValueError
             observed=timezone.now()
             today=observed.astimezone(ZONA).date()
@@ -184,9 +188,17 @@ def center(request,section='financieros',download=False):
                 ctx['loan_name']=get_object_or_404(qs.only('numero_credito'),pk=credit).numero_credito
                 qs=qs.filter(pk=credit)
             focus={**common,'informe':key}
+            indicator = q.get('indicador','')
+            size = page_size(q)
+            if 'origen' in q and (not indicator or q['origen'] != 'resumen'):
+                raise ValueError
+            if indicator:
+                focus['indicador'] = indicator
+                if q.get('origen') and not (company or credit):
+                    focus['origen'] = 'resumen'
             cohort=q.get('cohorte','')
             if cohort:
-                if key!='pagos' or cohort not in ('sin_detalle','igual','distinto'):
+                if cohort not in {'pagos': ('sin_detalle','igual','distinto'), 'asientos': ('sin_cuadre',)}.get(key, ()):
                     raise ValueError
                 focus['cohorte']=cohort
                 ctx['cohort']=cohort
@@ -196,7 +208,26 @@ def center(request,section='financieros',download=False):
                        name=menu[key],directory=url(BASE+'empresas/',{k:common[k] for k in ('producto','desde','corte')}),
                        catalog=url(BASE+'catalogo/',{k:common[k] for k in ('producto','desde','corte')}),
                        portfolio=url(BASE+'cartera/',{k:common[k] for k in ('producto','desde','corte','empresa')}))
-            table=reports.project(key,qs,since,cut,observed,user,company=company,product=product,credit=credit,cohort=cohort)
+            table=reports.project(key,qs,since,cut,observed,user,company=company,product=product,credit=credit,
+                                  cohort=cohort,indicator=indicator)
+            metric_labels = []
+            if indicator:
+                spec = CATALOGO[indicator]
+                total = reports.indicator_total(table, indicator)
+                stock = key in ('obligaciones', 'obligacion')
+                if focus.get('origen'):
+                    back = url(BASE,common)
+                else:
+                    back = url(HOME+'financieros/',common,informe='indicadores',filas=size,
+                               pagina=list(CATALOGO).index(indicator)//size+1)
+                ctx.update(indicator=indicator, name=spec.nombre, metric=spec, metric_total=total,
+                           metric_column=reports.DETAILS[indicator][1], stock=stock,
+                           back=back, from_summary=bool(focus.get('origen')))
+                metric_labels = [('Indicador',spec.nombre), ('Fuente',spec.fuente), ('Criterio temporal',spec.fecha),
+                                 ('Columna',ctx['metric_column']), ('Total · '+spec.unidad,total if total is not None else MISSING)]
+            if key=='indicadores' or indicator:
+                ctx['observed_date'] = today.isoformat()
+                metric_labels.append(('Observación Bogotá',today))
             parties=participantes(key,table,qs)
             fingerprint=sha256(json.dumps([user.pk,section,focus,table.columns,table.rows,parties,table.note],
                 ensure_ascii=False,sort_keys=True,default=str).encode()).hexdigest()
@@ -208,7 +239,8 @@ def center(request,section='financieros',download=False):
                 if not valid:
                     ctx.update(error='La vista previa cambió o caducó. Revisa el informe antes de descargar.',refresh=url(pageurl,focus))
                     return respond(409)
-                labels=[('Informe',menu[key]),('Producto',PRODUCTS.get(product,'Todos')),('Corte Bogotá',cut),('Desde',since or 'Todo'),
+                labels=[('Informe',menu[key]),*metric_labels,('Producto',PRODUCTS.get(product,'Todos')),('Corte Bogotá',cut),
+                        ('Flujos desde' if indicator or key=='indicadores' else 'Desde',since or 'Todo'),
                         ('Empresa ID',company or 'Todas'),('Crédito ID',credit or 'Todos'),('Cohorte',cohort or 'Todas')]
                 if parties is not None:
                     idx=table.columns.index('Crédito')
@@ -227,7 +259,6 @@ def center(request,section='financieros',download=False):
                 known=[i for i in indexes if table.rows[i][col] is not None]
                 indexes=sorted(known,key=lambda i:table.rows[i][col],reverse=order.startswith('-'))+[
                     i for i in indexes if table.rows[i][col] is None]
-            size=page_size(q)
             page=Paginator(indexes,size).page(integer(q.get('pagina','1')))
             nav={**focus,'filas':size,'orden':order}
             ctx['pager']=navigation(page,nav,'pagina',pageurl)
@@ -238,10 +269,11 @@ def center(request,section='financieros',download=False):
             if money_start and table.rows:
                 ctx['totals']=[sum((r[i] for r in table.rows),Decimal(0)) if all(r[i] is not None for r in table.rows) else None
                                for i in range(money_start,len(table.columns))]
-            rows=[(table.rows[i],rowlink(table.links[i],common) if i in table.links else None) for i in page]
+            link_filters = {**common,'filas':size} if key=='indicadores' else common
+            rows=[(table.rows[i],rowlink(table.links[i],link_filters) if i in table.links else None) for i in page]
             ctx.update(table=table,rows=rows,display_rows=[(*r,parties[i] if parties is not None else None) for r,i in zip(rows,page)],page=page,
-                       prev=url(pageurl,focus,pagina=page.number-1) if page.has_previous() else None,
-                       nxt=url(pageurl,focus,pagina=page.number+1) if page.has_next() else None,
+                       prev=url(pageurl,nav,pagina=page.number-1) if page.has_previous() else None,
+                       nxt=url(pageurl,nav,pagina=page.number+1) if page.has_next() else None,
                        export=url(pageurl+'exportar/',focus,revision=signing.dumps(fingerprint,salt=SALT)),
                        report_path=pageurl,origin=url(BASE+'originacion/',dict(producto=product.lower(),empresa=company,desde=since,hasta=cut)) if product in ('','LIBRANZA','PRESTADORES') and not credit else None)
             return respond()

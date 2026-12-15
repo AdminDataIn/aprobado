@@ -74,7 +74,7 @@ def filters(query, allowed):
     p = {k:v.strip() for k,v in query.items() if v.strip()}
     page_size(p)
     states = {k for prod in allowed for k in LABELS[prod]}
-    for key, choices in [('producto',allowed),('estado',states),('etapa',STAGES),('tab',TABS),('orden',('atencion','reciente','antigua','numero','-numero','importe','-importe'))]:
+    for key, choices in [('producto',allowed),('estado',states),('etapa',STAGES),('tab',TABS),('orden',('atencion','estado','-estado','reciente','antigua','numero','-numero','importe','-importe'))]:
         if key in p and p[key] not in choices:
             raise ValueError
     for k in ('empresa','pagina'):
@@ -134,18 +134,34 @@ def listing(p, allowed):
         if p.get('etapa'):
             qs=qs.filter(bucket__in=STAGES[p['etapa']][idx])
         prior=Case(When(bucket__in=STAGES['cartera'][idx]+STAGES['cierre'][idx],then=Value(1)),default=Value(0))
-        selects.append(qs.annotate(prior=prior,ident=F('pk'),tipo=Value(prod),empresa_label=F(org+'__nombre'),native=F('estado'),
+        visible = Case(*(When(estado=k, then=Value(str(label))) for k,label in LABELS[prod].items()),
+                       default=F('estado'), output_field=CharField())
+        selects.append(qs.annotate(visible=visible,prior=prior,ident=F('pk'),tipo=Value(prod),empresa_label=F(org+'__nombre'),native=F('estado'),
                                   fecha=F(created),importe=F('monto_solicitado')).values_list(
-                                      'ident','tipo','ref','empresa_label','native','fecha','importe','prior'))
+                                      'ident','tipo','ref','empresa_label','native','fecha','importe','prior','visible'))
     if not selects:
         raise PermissionDenied
     combined=selects[0].union(*selects[1:],all=True) if len(selects)>1 else selects[0]
-    order={'antigua':['fecha'],'numero':['ref'],'-numero':['-ref'],'importe':['importe'],'-importe':['-importe'],'reciente':['-fecha']}.get(p.get('orden'),['prior','-fecha'])
+    order={'estado':['visible'],'-estado':['-visible'],'antigua':['fecha'],'numero':['ref'],'-numero':['-ref'],'importe':['importe'],'-importe':['-importe'],'reciente':['-fecha']}.get(p.get('orden'),['prior','-fecha'])
     rows=combined.order_by(*order,'tipo','ident')
     page=Paginator(rows,page_size(p)).page(p.get('pagina',1))
-    items=[(PRODUCTS[prod],ref,org,LABELS[prod].get(state,state),dt,amount,link(f'{HOME}{prod}/{pk}/',p))
-           for pk,prod,ref,org,state,dt,amount,_ in page]
+    # Resolve only the authorized page; reuse each product's detail identity.
+    from .cartera_v2 import person
+    ids = {prod: [row[0] for row in page if row[1] == prod] for prod in allowed}
+    names = {}
+    for prod, keys in ids.items():
+        if not keys:
+            continue
+        objects = qs_for(prod).filter(pk__in=keys)
+        if prod == L:
+            objects = objects.select_related('usuario','detalle_libranza')
+        for obj in objects:
+            names[prod,obj.pk] = person(obj,False)['holder'] if prod == L else obj.nombre_completo
+    items=[(PRODUCTS[prod],ref,org,visible,dt,amount,names.get((prod,pk)),link(f'{HOME}{prod}/{pk}/',p))
+           for pk,prod,ref,org,state,dt,amount,_,visible in page]
     return dict(items=items,page=page,pager=navigation(page,p,'pagina',HOME),
+        sort_columns=[(label,link(HOME,p,orden=desc if p.get('orden')==asc else asc,pagina=None),asc,desc)
+                      for label,asc,desc in [('Estado','estado','-estado'),('Registro','antigua','reciente')]],
         order_ref=link(HOME,p,orden='-numero' if p.get('orden')=='numero' else 'numero',pagina=None),
         order_amount=link(HOME,p,orden='importe' if p.get('orden')=='-importe' else '-importe',pagina=None),companies=sorted(companies.items(),key=lambda v:v[1]),
         stages=[(k,cfg[0],totals[k],link(HOME,p,etapa=k,pagina=None)) for k,cfg in STAGES.items()],

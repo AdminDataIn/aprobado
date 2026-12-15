@@ -9,6 +9,7 @@
 {% block rail %}{% endblock %}
 <div class="railfoot"><a href="/gestion/"><svg><use href="{{ base }}assets/icons.svg#external"/></svg>Consola original</a><div class="user"><span>OP</span><div><b>{{ request.user.get_username }}</b><small>Operador administrativo</small></div></div></div></aside>
 <div id="veil" hidden></div><div id="canvas"><header class="top"><div><button id="drawer" aria-expanded="false" aria-controls="rail" aria-label="Abrir navegación"><svg><use href="{{ base }}assets/icons.svg#menu"/></svg></button>{% block collapse_control %}<svg class="desktop"><use href="{{ base }}assets/icons.svg#sidebar"/></svg>{% endblock %}<span class="split"></span>Consola <span aria-hidden="true">/</span> <b id="crumb">{% firstof title "Resumen" %}</b></div>{% block account %}{% endblock %}<span class="stage"><i></i> CONSOLA V2</span></header>
+<div id="console-wait" role="status" hidden><span aria-hidden="true"></span>Cargando…</div>
 <main id="principal" tabindex="-1">{% block content %}{% endblock %}</main>
 {% block footer %}{% endblock %}</div>
 {% block scripts %}{% endblock %}

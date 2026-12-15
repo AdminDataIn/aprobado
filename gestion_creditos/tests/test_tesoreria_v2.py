@@ -166,7 +166,9 @@ class TreasuryV2Test(TesoreriaFixture,TransactionTestCase):
 
     def test_breb_report_approved_by_same_controller(self):
         p=self._reportar()
-        self.assertContains(self.client.get(route('reporte',p.pk)),'Referencia reportada')
+        pending = self.client.get(route('reporte',p.pk))
+        self.assertContains(pending,'Referencia reportada')
+        self.assertContains(pending,'Sin aplicación acreditada')
         values={'accion':'aprobar','importe_conciliado':str(p.valor_reportado),'referencia_conciliada':p.referencia_reportada,
                 f'valor_detalle_{p.detalles.get().pk}':str(p.valor_reportado)}
         with patch('gestion_creditos.views.breb._notificar_breb_despues_commit'):
@@ -175,6 +177,10 @@ class TreasuryV2Test(TesoreriaFixture,TransactionTestCase):
         p.refresh_from_db();self.assertEqual(p.estado,PagoBREB.Estado.APROBADO)
         self.assertEqual(HistorialPago.objects.count(),1)
         self.assertEqual(DetalleContablePago.objects.get().monto_total_aplicado,p.valor_reportado)
+        detail = self.client.get(route('reporte',p.pk))
+        self.assertContains(detail, f'Pago #{HistorialPago.objects.get().pk}')
+        self.assertNotContains(detail, 'Sin aplicación acreditada')
+
     def test_repeated_evidence_recovers_existing_payment_without_write(self):
         original=registrar_pago_credito(credito=self.credito,monto=D('20000'),referencia_pago='PREVIO',
             metodo_pago='OFFLINE_MANUAL',origen_registro='REGISTRO_MANUAL_ADMIN',usuario=self.actor,

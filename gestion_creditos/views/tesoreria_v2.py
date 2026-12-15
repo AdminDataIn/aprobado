@@ -133,6 +133,19 @@ def center(request,section='resumen',pk=None,action=None):
              portfolio=BASE+'cartera/',catalog=BASE+'catalogo/',moment=timezone.now(),writable=writable,
              menu=[(s,title,route(s)) for s,title in SECTIONS.items() if s in allowed])
     def present(req,template,values,status=200):
+        if section == 'breb' and pk is not None:
+            for report in values['pagos_breb']:
+                details = list(report.detalles.all())
+                parties = {c.pk: contexto(c) for c in identificados(
+                    Credito.objects.filter(pk__in=[d.credito_id for d in details]))}
+                entries = DetalleContablePago.objects.filter(
+                    pago_id__in=[d.historial_pago_id for d in details if d.historial_pago_id]
+                ).values('pago_id','credito_id','cuota_id').annotate(total=Sum('monto_total_aplicado'))
+                posted = {(e['pago_id'],e['credito_id'],e['cuota_id']): e['total'] for e in entries}
+                for d in details:
+                    d.party = parties.get(d.credito_id)
+                    d.posted = posted.get((d.historial_pago_id,d.credito_id,d.cuota_id))
+                report.review_rows = details
         if (record := values.get('acta')) is not None:
             if record.tipo=='AGRUPADO' and all(record.resumen.get(k) is not None for k in ('libre','total')):
                 values['remanente_actual']=Decimal(record.resumen['libre'])+(0 if record.aplicado_en else Decimal(record.resumen['total']))

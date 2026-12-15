@@ -22,6 +22,11 @@ COMPONENTES = {'principal_aplicado': 'capital_principal_aplicado', 'interes_apli
                'comision_aplicada': 'comision_aplicada', 'iva_aplicado': 'iva_aplicado'}
 
 
+def apunte_sin_cuadre():
+    return (~Q(monto_total_aplicado=F('capital_aplicado') + F('interes_aplicado')) |
+            ~Q(capital_aplicado=F('capital_principal_aplicado') + F('comision_aplicada') + F('iva_aplicado')))
+
+
 def grupo_empresa(prefijo=''):
     return Case(
         When(**{prefijo+'linea':'LIBRANZA'}, then=F(prefijo+'detalle_libranza__empresa_id')),
@@ -45,6 +50,22 @@ def periodo(qs, campo, desde, fin):
     return qs.filter(**{campo+'__lt': fin})
 
 
+def cuotas_abiertas(creditos):
+    return CuotaAmortizacion.objects.filter(credito__in=creditos.filter(estado__in=ESTADOS_CARTERA))
+
+
+def creditos_con_plan(cuotas):
+    return cuotas.order_by().values('credito_id').distinct().count()
+
+
+def cuotas_con_saldo(cuotas):
+    return cuotas.filter(pagada=False).annotate(resto=RESIDUO).filter(resto__gt=0)
+
+
+def vencimiento_contractual(hoy):
+    return Q(fecha_vencimiento__lt=hoy)
+
+
 def resumen(creditos, corte, desde, observado, *, fin_flujos=None):
     hoy = observado.astimezone(ZONA).date()
     fin = min(fin_exclusivo(corte), observado, fin_flujos or observado)
@@ -65,10 +86,10 @@ def resumen(creditos, corte, desde, observado, *, fin_flujos=None):
                                c=Sum('capital_pendiente'), nc=Count('capital_pendiente'))
         for k,v,n in [('cartera_cabecera','h','nh'),('capital_cabecera','c','nc')]:
             dato(k, a[v] if a[n] == a['n'] and a['n'] else (ZERO if not a['n'] else None), a[n], a['n'])
-        cuotas = CuotaAmortizacion.objects.filter(credito__in=abiertos)
-        cubiertos = cuotas.order_by().values('credito_id').distinct().count()
-        impagas = cuotas.filter(pagada=False).annotate(resto=RESIDUO).filter(resto__gt=0)
-        vencida = Q(fecha_vencimiento__lt=hoy)
+        cuotas = cuotas_abiertas(creditos)
+        cubiertos = creditos_con_plan(cuotas)
+        impagas = cuotas_con_saldo(cuotas)
+        vencida = vencimiento_contractual(hoy)
         q = impagas.aggregate(plan=Sum('resto'), vencido=Sum('resto',filter=vencida),
                               primera=Min('fecha_vencimiento',filter=vencida))
         completo = cubiertos == a['n']
@@ -86,8 +107,7 @@ def resumen(creditos, corte, desde, observado, *, fin_flujos=None):
     asientos = DetalleContablePago.objects.filter(credito__in=creditos)
     series = periodo(asientos,'fecha_aplicacion',desde,fin).aggregate(
         n=Count('pk'), aplicado=Sum('monto_total_aplicado'), capital=Sum('capital_aplicado'),
-        sin_cuadre=Count('pk', filter=~Q(monto_total_aplicado=F('capital_aplicado')+F('interes_aplicado'))
-            | ~Q(capital_aplicado=F('capital_principal_aplicado')+F('comision_aplicada')+F('iva_aplicado'))),
+        sin_cuadre=Count('pk', filter=apunte_sin_cuadre()),
         **{k: Sum(f) for k,f in COMPONENTES.items()})
     n = series['n']
     aplicado, capital = series['aplicado'] or ZERO, series['capital'] or ZERO

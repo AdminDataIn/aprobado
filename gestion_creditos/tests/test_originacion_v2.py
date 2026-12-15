@@ -58,7 +58,8 @@ class OriginacionTest(TesoreriaFixture,TransactionTestCase):
         for key,label,n,path in r.context['stages']:
             with self.subTest(key=key):
                 self.assertEqual(self.client.get(path).context['page'].paginator.count,n)
-        self.assertNotContains(r,'Dato reservado')
+        self.assertContains(r,'Dato reservado')
+        self.assertNotContains(r,self.credito.detalle_libranza.correo_electronico)
         for prod,enum,index in [('libranza',Credito.EstadoCredito,1),('prestadores',App.Estado,2)]:
             states=[s for stage in STAGES.values() for s in stage[index]]
             self.assertEqual(len(states),len(set(states)))
@@ -71,6 +72,20 @@ class OriginacionTest(TesoreriaFixture,TransactionTestCase):
         detail=self.client.get(r.context['items'][0][-1])
         self.assertIn('estado=DOCUMENTOS_PENDIENTES',detail.context['back'])
         self.assertEqual(self.client.get(self.home,{'q':'otro-identificador'}).context['page'].paginator.count,0)
+
+    def test_orden_universo_mixto(self):
+        for i in range(12):
+            App.objects.create(empresa=self.empresa,usuario=self._crear_credito(f'BAND-{i}')[0].usuario,
+                               nombres=f'Muestra {i}',estado='BORRADOR')
+        for key,index in [('estado',3),('-estado',3),('antigua',4),('reciente',4)]:
+            rows=[]
+            for number in (1,2,3):
+                response=self.client.get(self.home,dict(orden=key,filas=10,pagina=number))
+                self.assertContains(response,'aria-sort=')
+                rows.extend(response.context['items'])
+            self.assertEqual(len({row[-1] for row in rows}),26)
+            values=[row[index] for row in rows]
+            self.assertEqual(values,sorted(values,reverse=key in ('-estado','reciente')))
 
     def test_invalid_query_and_pagination(self):
         for q in ('?orden=sql','?pagina=1000000','?empresa=0','?desde=novalido','?q=a&q=b'):
