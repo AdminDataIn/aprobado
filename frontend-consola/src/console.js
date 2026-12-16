@@ -393,3 +393,31 @@ document.addEventListener('submit',e=>{
  checkCompany(input);
  if(!input.reportValidity())e.preventDefault();
 },true);
+
+const payment=document.querySelector('#exec-payment');
+if(payment){
+  const accounts=JSON.parse(document.querySelector('#exec-summaries').textContent);
+  const select=payment.querySelector('[name=asesor]');
+  const amount=payment.querySelector('[name=monto]');
+  const due=payment.querySelector('.exec-due');
+  const format=new Intl.NumberFormat('es-CO',{minimumFractionDigits:2,maximumFractionDigits:2});
+  function showAccount(fill){
+    const account=accounts.find(a=>String(a.id)===select.value);
+    due.hidden=!account;
+    if(fill)amount.value=account?format.format(account.comision_pendiente):'';
+    if(!account)return;
+    const values=[account.comision_generada,account.comision_pagada,account.comision_pendiente];
+    due.querySelectorAll('dd').forEach((dd,i)=>dd.textContent='$ '+format.format(values[i]));
+  }
+  const form=select.form;
+  form.addEventListener('submit',event=>{
+    const button=form.querySelector('[type=submit]');
+    if(button.disabled)event.preventDefault();
+    if(!event.defaultPrevented)button.disabled=true;
+  });
+  window.addEventListener('pageshow',()=>{form.querySelector('[type=submit]').disabled=false});
+  select.addEventListener('change',()=>showAccount(true));
+  document.querySelector('[data-pay-open]').addEventListener('click',()=>payment.showModal());
+  showAccount(!payment.hasAttribute('data-invalid')&&!amount.value);
+  if(payment.hasAttribute('data-invalid'))payment.showModal();
+}

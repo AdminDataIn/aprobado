@@ -1,0 +1,69 @@
+{% extends 'consola_v2/layout.html' %}
+{% load consola_lab documentos_privados %}
+{% block content %}
+<div id="view" data-section="ejecutivos" hx-history="false">
+<div id="executives">
+<header class="pagehead">
+  <div><span class="eyebrow">Gestión financiera</span><h1>{{ title }}</h1></div>
+  {% if can_register %}<button type="button" class="primary" data-pay-open>{% include 'consola_v2/glyph.html' with glyph='wallet' %} Registrar pago de comisión</button>{% endif %}
+</header>
+{% for message in messages %}<p class="notice" role="status">{{ message }}</p>{% endfor %}
+<form class="exec-filters" method="get">
+  <label>Ejecutivo<select name="asesor"><option value="">Todos los ejecutivos</option>
+    {% for a in asesores %}<option value="{{ a.pk }}" {% if a.pk == selected_asesor.pk %}selected{% endif %}>{{ a.nombre }} · {{ a.cedula }}</option>{% endfor %}
+  </select></label>
+  <button class="primary">{% include 'consola_v2/glyph.html' with glyph='search' %} Consultar</button>
+  {% if selected_asesor %}<a href="{% url 'gestion:v2-ejecutivos' %}">Ver todos</a>{% endif %}
+</form>
+{% with r=resumen_general %}
+<div class="cards exec-metrics">
+  <article class="kpi tone0"><div class="klabel">{% include 'consola_v2/glyph.html' with glyph='chart' %} Monto colocado</div><strong>{{ r.monto_total_colocado|cop }}</strong><div class="readout">{{ r.total_creditos_activos }} activo{{ r.total_creditos_activos|pluralize:"s" }} · {{ r.total_creditos_pagados }} pagado{{ r.total_creditos_pagados|pluralize:"s" }}</div></article>
+  <article class="kpi tone1"><div class="klabel">{% include 'consola_v2/glyph.html' with glyph='wallet' %} Comisión generada</div><strong>{{ r.comision_total_generada|cop }}</strong><div class="readout">{{ r.total_empresas_referidas }} empresa{{ r.total_empresas_referidas|pluralize:"s" }} vinculada{{ r.total_empresas_referidas|pluralize:"s" }}</div></article>
+  <article class="kpi tone2"><div class="klabel">{% include 'consola_v2/glyph.html' with glyph='approve' %} Comisión pagada</div><strong>{{ r.comision_total_pagada|cop }}</strong><div class="readout">Pagos registrados · COP</div></article>
+  <article class="kpi tone3"><div class="klabel">{% include 'consola_v2/glyph.html' with glyph='history' %} Comisión pendiente</div><strong>{{ r.comision_total_pendiente|cop }}</strong><div class="readout">{{ r.ejecutivos_con_comision_pendiente }} de {{ r.total_asesores }} ejecutivo{{ r.total_asesores|pluralize:"s" }} con saldo pendiente</div></article>
+</div>
+{% endwith %}
+{% if selected_asesor_summary %}
+<section class="panel exec-person">
+  <div class="panelhead"><h2>{{ selected_asesor.nombre }}</h2><span class="badge">Activo</span></div>
+  <div class="exec-contact"><span>Cédula {{ selected_asesor.cedula }}</span>{% if selected_asesor.email %}<span>{{ selected_asesor.email }}</span>{% endif %}{% if selected_asesor.telefono %}<span>{{ selected_asesor.telefono }}</span>{% endif %}</div>
+  <h3>Empresas vinculadas · {{ selected_asesor_summary.empresas_count }}</h3>
+  <ul class="firm-list">{% for empresa in selected_asesor_summary.empresas_qs %}<li><b>{{ empresa.nombre }}</b><small>{{ empresa.razon_social|default:"Sin razón social" }}</small></li>{% empty %}<li>Sin empresas vinculadas.</li>{% endfor %}</ul>
+</section>
+{% endif %}
+<section class="panel">
+  <div class="panelhead"><h2>Rendimiento por ejecutivo</h2><span class="badge">COP</span></div>
+  <div class="scroll" tabindex="0" role="region" aria-label="Rendimiento por ejecutivo">
+  <table><thead><tr><th>Ejecutivo</th><th>Empresas</th><th>Activos</th><th>Pagados</th><th>Colocado</th><th>Generada</th><th>Pagada</th><th>Pendiente</th><th>Saldo de cartera</th></tr></thead>
+  <tbody>{% for item in asesores_summary %}
+    <tr><th scope="row"><a href="?asesor={{ item.asesor.pk }}">{{ item.asesor.nombre }}</a><small>{{ item.asesor.cedula }}</small></th>
+    <td>{% if item.empresas_count %}<details><summary>{{ item.empresas_count }} vinculada{{ item.empresas_count|pluralize:"s" }}</summary><ul>{% for empresa in item.empresas_qs %}<li>{{ empresa.nombre }}</li>{% endfor %}</ul></details>{% else %}0{% endif %}</td>
+    <td>{{ item.creditos_activos }}</td><td>{{ item.creditos_pagados }}</td><td>{{ item.monto_colocado|cop }}</td>
+    <td>{{ item.comision_generada|cop }}</td><td>{{ item.comision_pagada|cop }}</td><td><strong>{{ item.comision_pendiente|cop }}</strong></td><td>{{ item.saldo_cartera|cop }}</td></tr>
+  {% empty %}<tr><td colspan="9">No hay ejecutivos activos.</td></tr>{% endfor %}</tbody></table></div>
+</section>
+<section class="panel">
+  <div class="panelhead"><h2>Últimos pagos de comisión</h2><span class="badge">Últimos 10</span></div>
+  <div class="scroll" tabindex="0" role="region" aria-label="Pagos de comisión">
+  <table><thead><tr><th>Ejecutivo</th><th>Observación</th><th>Fecha de pago</th><th>Comprobante</th><th>Pagado · COP</th></tr></thead>
+  <tbody>{% for pago in pagos_comision_recientes %}<tr><th scope="row">{{ pago.asesor.nombre }}</th><td>{{ pago.observacion|default:"Sin observación" }}</td><td>{{ pago.fecha_pago|date:'d/m/Y' }}</td>
+    <td>{% if pago.comprobante %}<a href="{% documento_url pago.comprobante %}" target="_blank" rel="noopener">Ver soporte</a>{% else %}Sin soporte{% endif %}</td><td>{{ pago.monto|cop }}</td></tr>
+  {% empty %}<tr><td colspan="5">No hay pagos registrados para esta selección.</td></tr>{% endfor %}</tbody></table></div>
+</section>
+{% if can_register %}
+<dialog class="pm-dialog" id="exec-payment" aria-labelledby="payment-title" {% if pago_comision_form.errors %}data-invalid{% endif %}>
+  <header><h2 id="payment-title">Registrar pago de comisión</h2><form method="dialog"><button class="soft-close round-close" aria-label="Cerrar">{% include 'consola_v2/glyph.html' with glyph='close' %}</button></form></header>
+  <form method="post" enctype="multipart/form-data" class="treasury-form">
+    {% csrf_token %}<input type="hidden" name="action" value="registrar_pago_comision">
+    {{ pago_comision_form.non_field_errors }}
+    {% for field in pago_comision_form %}
+    <div class="exec-field {% if field.name == 'fecha_pago' or field.name == 'monto' %}half{% endif %}">{{ field.label_tag }} {{ field }}{{ field.errors }}{% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}</div>
+    {% if field.name == 'asesor' %}<dl class="exec-due" aria-live="polite" hidden><div><dt>Generada</dt><dd></dd></div><div><dt>Pagada</dt><dd></dd></div><div><dt>Pendiente</dt><dd></dd></div></dl>{% endif %}
+    {% endfor %}
+    <button class="primary" type="submit">Registrar pago de comisión</button>
+  </form>
+</dialog>
+{{ commission_summaries|json_script:"exec-summaries" }}
+{% endif %}
+</div></div>
+{% endblock %}

@@ -136,10 +136,13 @@ def project(key, qs, since, cut, observed, user, *, company=None, product=None, 
         if product or credit:
             firms=firms.filter(pk__in=qs.values('grupo'))
         geo=obtener_presencia_empresas(firms,incluir_nombres_empresas=True)
+        locations = [dict(r, nombres_empresas=sorted(r['nombres_empresas'])) for r in geo['ubicaciones']]
+        locations.append(dict(municipio='Sin ubicación registrada', departamento='', empresas=geo['sin_ubicacion_registrada'],
+                              ubicacion_representable=False, nombres_empresas=geo['nombres_sin_ubicacion']))
         return Table(('Departamento','Municipio','Empresas','Representable'),
                      [(r['departamento'],r['municipio'],r['empresas'],'Sí' if r['ubicacion_representable'] else 'No') for r in geo['ubicaciones']]
                      +[(None,'Sin ubicación registrada',geo['sin_ubicacion_registrada'],'No')],
-                     f"Directorio actual: {geo['total_empresas']} empresas; {geo['con_ubicacion_representable']} representables. No es la ubicación del titular. Sin filtro, incluye empresas sin crédito. Fuente: coordenadas registradas o centroides DANE MGN 2024.", locations=geo['mapa_ubicaciones'])
+                     f"Directorio actual: {geo['total_empresas']} empresas; {geo['con_ubicacion_representable']} representables. No es la ubicación del titular. Sin filtro, incluye empresas sin crédito. Fuente: coordenadas registradas o centroides DANE MGN 2024.", locations=locations)
     if key in ('obligaciones','vencimientos'):
         plan = cuotas_abiertas(qs)
         inst = cuotas_con_saldo(plan)

@@ -9,6 +9,7 @@ from gestion_creditos.services.indicadores_v1 import universo
 from gestion_creditos.services.reportes_v2 import project, Refinar
 from urllib.parse import urlencode
 
+from django.db.models import Count, Q
 from django.http import QueryDict
 from django.shortcuts import render
 from django.urls import reverse
@@ -73,7 +74,9 @@ def operations(user):
         links.append(('Revisión y conciliación BRE-B','gestion:v2t-breb'))
     if user.has_perm(PERMISO):
         links.append(('Reportes DataCrédito SME','gestion:cartera_sme'))
-    links.extend([('Billetera','billetera:gestion_dashboard'),('Ejecutivos','gestion:ejecutivos'),
+    if user.has_perms(('gestion_creditos.view_asesorcomercial','gestion_creditos.view_pagocomisionejecutivo')):
+        links.append(('Ejecutivos','gestion:v2-ejecutivos'))
+    links.extend([('Billetera','billetera:gestion_dashboard'),
                   ('Exportar reporte · consola original','gestion:dashboard'),('Configuración técnica','admin:index')])
     return [(label,reverse(name)) for label,name in links],breb
 
@@ -157,6 +160,11 @@ def console(request, nivel='resumen'):
                 except Refinar as exc:
                     ctx['error'] = str(exc)
                     return respond(422)
+                if not ctx['historic']:
+                    ctx['vigentes'] = scope.aggregate(
+                        activos=Count('pk', filter=Q(estado=Credito.EstadoCredito.ACTIVO)),
+                        mora=Count('pk', filter=Q(estado=Credito.EstadoCredito.EN_MORA)),
+                    )
                 if not ctx['historic'] and ('capital' in q or (m['cartera_plan']['universo'] or 0)<=40):
                     ctx['capital_plan'] = capital_con_plan(scope, cut)
             if series_key in ('flujos','solicitudes','colocacion'):

@@ -200,6 +200,7 @@ def obtener_presencia_empresas(queryset=None, incluir_nombres_empresas=False):
     grupos_registrados = {}
     con_ubicacion = 0
     sin_ubicacion = 0
+    nombres_sin_ubicacion = []
     representables = 0
     departamentos = set()
     municipios = set()
@@ -208,6 +209,8 @@ def obtener_presencia_empresas(queryset=None, incluir_nombres_empresas=False):
         geografia = describir_geografia_empresa(empresa)
         if not geografia['ubicacion_registrada']:
             sin_ubicacion += 1
+            if incluir_nombres_empresas:
+                nombres_sin_ubicacion.append(empresa.nombre)
             continue
 
         con_ubicacion += 1
@@ -276,6 +279,7 @@ def obtener_presencia_empresas(queryset=None, incluir_nombres_empresas=False):
         'con_ubicacion_registrada': con_ubicacion,
         'con_ubicacion_representable': representables,
         'sin_ubicacion_registrada': sin_ubicacion,
+        'nombres_sin_ubicacion': sorted(nombres_sin_ubicacion),
         'departamentos_con_presencia': sorted(departamentos),
         'municipios_con_presencia': sorted(municipios),
         'total_empresas': con_ubicacion + sin_ubicacion,

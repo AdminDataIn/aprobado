@@ -1,4 +1,13 @@
+from django.conf import settings
+from django.core.exceptions import PermissionDenied
+from django.http import Http404, HttpResponseBadRequest
+from django.views.decorators.cache import never_cache
+from django.views.decorators.csrf import csrf_protect
+from django.views.decorators.http import require_http_methods
+
 from .common import *
+from .consola_acceso import operaciones_habilitadas
+from .indicadores_v1 import puede_consultar
 from gestion_creditos.forms import PagoComisionEjecutivoForm
 from gestion_creditos.models import PagoComisionEjecutivo
 from gestion_creditos.services.advisors import (
@@ -52,11 +61,39 @@ def asesor_dashboard_view(request):
 
 @staff_member_required
 def admin_asesores_dashboard_view(request):
+    return _admin_dashboard(request)
+
+
+@never_cache
+@require_http_methods(['GET', 'POST'])
+@csrf_protect
+@login_required(login_url='/admin/login/')
+def executives(request):
+    if not settings.ADMIN_CONSOLA_V2:
+        raise Http404
+    if not puede_consultar(request.user) or not request.user.has_perms((
+        'gestion_creditos.view_asesorcomercial', 'gestion_creditos.view_pagocomisionejecutivo',
+    )):
+        raise PermissionDenied
+    can_register = operaciones_habilitadas() and request.user.has_perm('gestion_creditos.add_pagocomisionejecutivo')
+    if request.method == 'POST':
+        if not can_register:
+            raise PermissionDenied
+        if request.POST.get('action') != 'registrar_pago_comision':
+            return HttpResponseBadRequest()
+    return _admin_dashboard(request, v2=True, can_register=can_register)
+
+
+def _admin_dashboard(request, *, v2=False, can_register=False):
     asesor_filter = (request.GET.get('asesor') or '').strip()
     selected_asesor = None
-    if asesor_filter.isdigit():
+    if v2 and (len(request.GET.getlist('asesor')) > 1 or len(asesor_filter) > 18):
+        raise Http404
+    if asesor_filter.isdecimal():
         selected_asesor = AsesorComercial.objects.filter(pk=int(asesor_filter), activo=True).first()
 
+    if v2 and asesor_filter and not selected_asesor:
+        raise Http404
     if request.method == 'POST' and request.POST.get('action') == 'registrar_pago_comision':
         form = PagoComisionEjecutivoForm(request.POST, request.FILES)
         if form.is_valid():
@@ -64,6 +101,8 @@ def admin_asesores_dashboard_view(request):
             pago.creado_por = request.user
             pago.save()
             messages.success(request, 'Pago de comision registrado correctamente.')
+            if v2:
+                return redirect(reverse('gestion:v2-ejecutivos') + f'?asesor={pago.asesor_id}')
             redirect_url = reverse('gestion:ejecutivos')
             if asesor_filter:
                 redirect_url = f'{redirect_url}?asesor={asesor_filter}'
@@ -91,4 +130,9 @@ def admin_asesores_dashboard_view(request):
     context['pago_comision_form'] = form
     context['commission_summaries'] = commission_summaries
     context['pagos_comision_recientes'] = pagos_recientes[:10]
+    if v2:
+        from .gestion_interna_v2 import contexto
+        form.fields['fecha_pago'].widget.format = '%Y-%m-%d'
+        context.update(contexto('Gestión de ejecutivos'), executive_active=True, can_register=can_register)
+        return render(request, 'consola_v2/ejecutivos.html', context)
     return render(request, 'gestion_creditos/admin_asesores_dashboard.html', context)

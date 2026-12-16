@@ -8,7 +8,7 @@ fs.writeFileSync('dist/icons.svg','<svg xmlns="http://www.w3.org/2000/svg">'+Obj
  const svg=renderToStaticMarkup(React.createElement(Icon));return '<symbol id="'+id+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">'+svg.slice(svg.indexOf('>')+1,svg.lastIndexOf('</svg>'))+'</symbol>';
 }).join('')+'</svg>');
 const lock=JSON.parse(fs.readFileSync('package-lock.json'));
-const list=[];
+const list=['Natural Earth 5.1.2 · Admin 1 · Colombia (simplified)\nPublic domain · https://www.naturalearthdata.com/about/terms-of-use/'];
 for(const [where,p] of Object.entries(lock.packages)){
  if(!['chart.js','@kurkle/color','htmx.org','lucide-react','@fontsource-variable/plus-jakarta-sans'].some(name=>where==='node_modules/'+name))continue;
  const info=JSON.parse(fs.readFileSync(where+'/package.json'));

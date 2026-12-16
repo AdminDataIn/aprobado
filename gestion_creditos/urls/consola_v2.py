@@ -3,6 +3,7 @@ from django.conf import settings
 from django.urls import path
 from gestion_creditos.views.cartera_v2 import workspace, find_holder
 from gestion_creditos.views.consola_v2 import console
+from gestion_creditos.views.advisors import executives
 from gestion_creditos.views import originacion_v2 as orig
 from gestion_creditos.views import reportes_v2 as reports
 
@@ -21,6 +22,8 @@ urlpatterns = [
         (credit+'sin-cuota/', 'sin_cuota'),
     )
 ]
+
+urlpatterns.append(path('ejecutivos/', executives, name='v2-ejecutivos'))
 
 urlpatterns += [path(route, panel, {'area':area}, name='v2-'+area) for route,area in [
     ('administracion/usuarios/','usuarios'), ('administracion/restricciones/','restricciones'),
