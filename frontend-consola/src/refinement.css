@@ -197,13 +197,15 @@ body.dark-rail #console-wait:not([hidden]){background:rgba(29,61,83,.94);color:#
 #principal .case-tools .primary{background:#0764ad;color:white}
 #principal .case-tools .primary:hover{background:#055490}
 #principal .case-tools .pay-group{background:#e0f6f0;color:#066351;border-color:#9ddac8}
-#principal .case-tools .pay-cancel{background:#f1ecff;color:#583597;border-color:#cfc1ef}
+#principal .case-tools .pay-cancel{background:#fff0ee;color:#a12929;border-color:#f5b6ae}
 #principal .case-tools .pay-group:hover{background:#c6f0e4}
-#principal .case-tools .pay-cancel:hover{background:#e3d9fc}
+#principal .case-tools .pay-cancel:hover{background:#ffded9}
 #principal .case-tools .case-origin{justify-self:center;display:inline-flex;align-items:center;border:0;color:var(--ws-blue);background:transparent;padding:8px;font-weight:650}
-#principal .case-tools .case-origin:is(:hover,:focus-visible){background:var(--ws-tonal);color:var(--ws-blue);box-shadow:none;text-decoration:underline;text-underline-offset:4px}
+#principal .case-tools .case-origin:is(:hover,:focus-visible){background:var(--ws-tonal);color:var(--ws-blue);box-shadow:none;text-decoration:none}
+#principal .file-tabs a:is(:hover,:focus-visible){text-decoration:none}
+body.dark-rail #principal .file-tabs a:hover{background:var(--ws-tonal)}
 body.dark-rail #principal .case-tools .pay-group{background:#133e3c;border-color:#368378;color:#92f3da}
-body.dark-rail #principal .case-tools .pay-cancel{background:#362950;border-color:#8169ad;color:#e7d8ff}
+body.dark-rail #principal .case-tools .pay-cancel{background:#49252a;border-color:#aa5b60;color:#ffc9c5}
 body.dark-rail #principal .case-tools .btn:hover{filter:brightness(1.18)}
 .money-strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:16px 0}
 .money-strip>div{border:1px solid var(--ws-edge);padding:16px;background:var(--ws-surface);border-radius:8px;overflow-wrap:anywhere}
@@ -211,6 +213,8 @@ body.dark-rail #principal .case-tools .btn:hover{filter:brightness(1.18)}
 .money-strip dt,.case-history time{font-size:13px;font-weight:600}
 .money-strip .attention{color:#804209;background:#fff4d6;border-color:#f5cd73}
 #principal .status-chip{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:750;padding:4px 10px;border-radius:18px;background:#eaf2fc;color:#174f85}
+#principal .status-chip[data-state="PENDIENTE_VERIFICACION"]{background:#fff0ae;color:#754500}
+body.dark-rail #principal .status-chip[data-state="PENDIENTE_VERIFICACION"]{background:#49370f;color:#ffdf70}
 #principal .status-chip:before{content:"";width:7px;height:7px;background:currentColor;border-radius:50%}
 #principal .positive{color:#00643e;background:#d5f7e5}
 #principal .restricted{color:#952639;background:#ffe5e7}
