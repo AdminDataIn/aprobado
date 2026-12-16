@@ -262,7 +262,7 @@ def workspace(request,kind,grupo=None,credito=None,cuota=None):
                         rows=bounded(identificados(qs).order_by('pk'))
                     except Refinar as exc:
                         ctx['error']=str(exc);return response(422)
-                    table=Table(('Crédito','Titular','Empresa','Estado actual','Desembolso registrado (Bogotá)','Aprobado (COP)'),
+                    table=Table(('Crédito','Titular','Empresa','Estado actual','Desembolso registrado','Aprobado (COP)'),
                         [(*contexto(c),c.estado,c.fecha_desembolso.astimezone(ZONA).isoformat() if c.fecha_desembolso else None,c.monto_aprobado) for c in rows],
                         'Misma selección de obligaciones; el aprobado no acredita el neto girado.')
                     labels=[(k,v) for k,v in p.items() if k not in ('seleccion','buscar','exportar')]

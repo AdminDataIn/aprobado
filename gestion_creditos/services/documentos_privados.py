@@ -133,7 +133,7 @@ def _pdf_con_indice(entrada, tamano):
     ))
 
 
-def _formato_comprobante(entrada):
+def formato_comprobante(entrada):
     """Devuelve extensión canónica y si es seguro ofrecer vista previa."""
     tamano = entrada.seek(0, 2)
     entrada.seek(0)
@@ -174,7 +174,7 @@ def respuesta_documental(archivo, nombre_base='documento', *, comprobante_pago=F
             entrada = None
             if comprobante_pago:
                 entrada = archivos.enter_context(ruta.open('rb'))
-                extension, inline = _formato_comprobante(entrada)
+                extension, inline = formato_comprobante(entrada)
                 # No delegar si el proxy podría inferir otro MIME del nombre histórico.
                 delegar = delegar and inline and tipos.get(ruta.suffix.lower()) == tipos[extension]
             content_type = tipos.get(extension, 'application/octet-stream')

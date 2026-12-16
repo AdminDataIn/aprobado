@@ -142,6 +142,24 @@ function sync(force=false){
           label:i=>i.label+': '+pesos.format(i.raw)}}}}});
     return;
   }
+  if(canvas.dataset.series==='flujos'){
+    // Keep every observed month. Only thin the labels, never the underlying series.
+    canvas.parentElement.classList.add('monthly-chart');
+    chart=new Chart(canvas,{type:'bar',
+      data:{labels:labels.map(key=>monthName(key,true)),datasets:[{
+        label:'Recaudo aplicado',data:values.map(v=>v===null?null:Number(v)),
+        backgroundColor:'#0b9994',hoverBackgroundColor:'#1872d9',borderRadius:4,maxBarThickness:36
+      }]},
+      options:{animation:motion(),responsive:true,maintainAspectRatio:false,
+        interaction:{intersect:false,mode:'index'},
+        plugins:{tooltip:{callbacks:{title:items=>monthName(labels[items[0].dataIndex]),
+          label:item=>pesos.format(item.raw)}}},
+        scales:{x:{grid:{display:false},ticks:{autoSkip:true,maxRotation:0,autoSkipPadding:22,maxTicksLimit:12}},
+          y:{beginAtZero:true,title:{display:true,text:'COP'},ticks:{maxTicksLimit:6,
+            callback:v=>Intl.NumberFormat('es-CO',{notation:'compact'}).format(v)}}}
+      }});
+    return;
+  }
   fitCategories(canvas,labels);
   chart=new Chart(canvas,{type:'bar',data:{labels,datasets:[{data:values.map(v=>v===null?null:Number(v)),
     backgroundColor:palette,maxBarThickness:18,borderRadius:5}]},
@@ -184,13 +202,15 @@ document.addEventListener('click',async e=>{
  const href=new URL(button.dataset.preview,location.origin);
  if(href.origin!==location.origin||href.protocol!==location.protocol)return;
  const status=dlg.querySelector('[role=status]'),view=dlg.querySelector('.doc-view');
+ const downloadURL=new URL(button.dataset.download||href.href,location.origin);
+ if(downloadURL.origin!==location.origin||downloadURL.protocol!==location.protocol)return;
  const ctrl=new AbortController(),{signal}=ctrl;
- let imageURL;
+ let fileURL;
  function cleanup(){
   ctrl.abort();
   view.replaceChildren();
   view.removeAttribute('aria-busy');
-  if(imageURL)URL.revokeObjectURL(imageURL);
+  if(fileURL)URL.revokeObjectURL(fileURL);
  }
  dlg.addEventListener('close',()=>{cleanup();button.focus()},{signal});
  dlg.addEventListener('htmx:beforeCleanupElement',cleanup,{signal});
@@ -204,7 +224,7 @@ document.addEventListener('click',async e=>{
    open.className='btn';open.textContent=label;row.append(open);
   }
   const download=document.createElement('a');
-  download.href=href.href;download.download='';download.textContent='Descargar';
+  download.href=downloadURL.href;download.download='';download.textContent='Descargar';
   download.className='r-download';row.append(download);
   return row;
  }
@@ -233,6 +253,19 @@ document.addEventListener('click',async e=>{
    const header=await pdf.slice(0,5).text();
    if(signal.aborted)return;
    if(header!=='%PDF-')throw Error();
+   if(button.dataset.download){
+     if(!navigator.pdfViewerEnabled){
+       status.textContent='Este navegador no permite previsualizar el PDF. Puedes descargarlo.';
+       view.replaceChildren(actions());return;
+     }
+     const frame=document.createElement('iframe');
+     frame.title='Comprobante privado BRE-B';
+     fileURL=URL.createObjectURL(pdf);
+     frame.src=fileURL+'#view=Fit';
+     view.replaceChildren(frame,actions());
+     status.textContent='Comprobante PDF';
+     return;
+   }
    status.textContent='PDF privado disponible en una pestaña nueva.';
    view.replaceChildren(actions('Abrir PDF privado'));return;
   }
@@ -240,11 +273,11 @@ document.addEventListener('click',async e=>{
   if(signal.aborted)return;
   const el=document.createElement('img');
   el.alt='Comprobante privado';
-  imageURL=URL.createObjectURL(image);
-  el.src=imageURL;
+  fileURL=URL.createObjectURL(image);
+  el.src=fileURL;
   await el.decode();
   if(signal.aborted)return;
-  view.replaceChildren(actions('Abrir imagen original'),el);
+  view.replaceChildren(el,actions(button.dataset.download?'':'Abrir imagen original'));
   status.textContent='Imagen cargada.';
  }catch{
   if(!signal.aborted)status.textContent='No se pudo cargar el documento. Intenta de nuevo.';
@@ -338,3 +371,25 @@ function initReviewControls(){
  }
 }
 initReviewControls();window.addEventListener('pageshow',initReviewControls);document.body.addEventListener('htmx:afterSettle',initReviewControls);
+
+// The obligations backend accepts a company name, never a free-text fragment.
+function checkCompany(input){
+ const clean=value=>value.normalize('NFD').replace(/\p{M}/gu,'').trim().toLowerCase();
+ const q=clean(input.value);
+ if(!q){input.value='';input.setCustomValidity('');return}
+ const choices=Array.from(input.list.options,o=>o.value);
+ const exact=choices.find(v=>v===input.value);
+ const matches=choices.filter(v=>clean(v).includes(q));
+ const name=exact||(matches.length===1?matches[0]:null);
+ input.setCustomValidity(q&&!name?'Selecciona una empresa de la lista o borra el texto para ver todas.':'');
+ if(name)input.value=name;
+}
+document.addEventListener('input',e=>{
+ if(e.target.matches('[data-company-choice]'))e.target.setCustomValidity('');
+});
+document.addEventListener('submit',e=>{
+ const input=e.target.querySelector('[data-company-choice]');
+ if(!input)return;
+ checkCompany(input);
+ if(!input.reportValidity())e.preventDefault();
+},true);

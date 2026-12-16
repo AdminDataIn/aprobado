@@ -15,6 +15,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_POST
 
+from gestion_creditos.services.documentos_privados import formato_comprobante
 from gestion_creditos.forms import CierrePagoBREBForm, ResolucionConflictoBREBForm, RevisionPagoBREBForm
 from gestion_creditos.models import Empresa, HistorialPago, PagoBREB
 from gestion_creditos.services.breb_close import aplicaciones_para_cierre, cerrar_pago_breb, usuario_puede_cerrar_pago_breb
@@ -69,7 +70,10 @@ def comprobante_pago_breb_view(request, pago_id):
     pago = get_object_or_404(PagoBREB.objects.select_related('usuario', 'empresa'), pk=pago_id)
     if not usuario_puede_consultar_pago_breb(usuario=request.user, pago_breb=pago):
         raise PermissionDenied('No puedes consultar este comprobante.')
-    return _respuesta_archivo_privado(pago.comprobante, inline=False)
+    response = _respuesta_archivo_privado(pago.comprobante, inline=False)
+    response['Cache-Control'] = 'private, no-store'
+    response['X-Content-Type-Options'] = 'nosniff'
+    return response
 
 
 def _pago_breb_para_revision(request, pago_id):
@@ -90,7 +94,25 @@ def admin_comprobante_pago_breb_view(request, pago_id):
 @permission_required('gestion_creditos.review_pagobreb', raise_exception=True)
 def admin_previsualizar_comprobante_pago_breb_view(request, pago_id):
     pago = _pago_breb_para_revision(request, pago_id)
-    return _respuesta_archivo_privado(pago.comprobante, inline=True)
+    if not pago.comprobante:
+        raise Http404('Comprobante no disponible.')
+    try:
+        archivo = pago.comprobante.open('rb')
+    except (OSError, ValueError):
+        raise Http404('Comprobante no disponible.') from None
+    try:
+        extension, inline = formato_comprobante(archivo.file)
+        archivo.seek(0)
+        nombre = 'comprobante-breb' + (extension if inline else '.bin')
+        response = FileResponse(archivo, as_attachment=not inline, filename=nombre,
+                                content_type=mimetypes.guess_type(nombre)[0] if inline else 'application/octet-stream')
+    except Exception:
+        archivo.close()
+        raise
+    response['Cache-Control'] = 'private, no-store'
+    response['X-Content-Type-Options'] = 'nosniff'
+    response['Referrer-Policy'] = 'no-referrer'
+    return response
 
 
 @login_required

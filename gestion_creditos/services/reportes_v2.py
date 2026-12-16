@@ -19,7 +19,7 @@ from .reporte_sme import ZONA, fin_exclusivo
 SECTIONS = {'financieros':'Reportes financieros','gerenciales':'Analítica gerencial',
             'control':'Control y conciliación','centrales':'Centrales de riesgo'}
 MENU = {
-    'financieros': {'indicadores':'Indicadores financieros','obligaciones':'Vencimientos por cuota','asientos':'Aplicaciones contables','recaudo':'Recaudo por crédito','colocacion':'Aprobados con desembolso fechado'},
+    'financieros': {'indicadores':'Indicadores financieros','obligaciones':'Vencimientos por cuota','asientos':'Aplicaciones contables','recaudo':'Recaudo por crédito','colocacion':'Montos aprobados por fecha de desembolso'},
     'gerenciales': {'empresas':'Cartera por empresa','flujos':'Evolución del recaudo','vencimientos':'Vencimientos','decisiones':'Decisiones del Core','geografia':'Presencia geográfica'},
     'control': {'conciliacion':'Puentes de conciliación','pagos':'Pagos y aplicaciones','obligacion':'Detalle por obligación','actas':'Excedentes por acta'},
 }
@@ -91,7 +91,7 @@ def project(key, qs, since, cut, observed, user, *, company=None, product=None, 
                 [(CATALOGO[k].nombre,m[k]['valor'],CATALOGO[k].unidad,m[k]['con_fuente'],m[k]['universo'],
                   {'REPRODUCIDO':'Reproducido','NO_DISPONIBLE':'Sin información disponible','PENDIENTE_RATIFICACION':'Por ratificar','NO_CONCILIADO':'Pendiente de conciliación','PARCIAL':'Parcial','CONCILIADO':'Conciliado'}.get(m[k]['estado'],m[k]['estado']),m[k]['motivo'] or m[k]['fecha']) for k in CATALOGO],
                 ('Saldos observados hoy.' if cut == today else 'Sin instantánea histórica de saldos.') +
-                ' Los flujos usan el período. Aprobado fechado no es neto girado.',
+                ' Los flujos corresponden al período elegido. El monto aprobado no indica cuánto recibió el titular.',
                 {i:('indicador',k) for i,k in enumerate(CATALOGO) if k in DETAILS and m[k]['valor'] is not None},chart=chart)
         rows=[]
         links={}
@@ -159,7 +159,7 @@ def project(key, qs, since, cut, observed, user, *, company=None, product=None, 
         criterion = 'Todos los vencimientos, incluidos hoy y futuros.'
         if indicator in ('mora_contractual', 'mora_operativa', 'antiguedad'):
             inst = inst.filter(vencimiento_contractual(today))
-            criterion = f'Solo vencimientos anteriores al {today} (Bogotá).'
+            criterion = f'Solo vencimientos anteriores al {today}.'
             if indicator == 'antiguedad':
                 criterion += ' Se toma el máximo de días vencidos.'
             if indicator == 'mora_operativa' and not getattr(settings, 'LIBRANZA_AUTO_MARK_MORA_ENABLED', True):
@@ -175,8 +175,8 @@ def project(key, qs, since, cut, observed, user, *, company=None, product=None, 
                      {i:('credito',r[0]) for i,r in enumerate(rows)})
     if key=='colocacion':
         rows=bounded(periodo(qs,'fecha_desembolso',since,end).order_by('fecha_desembolso','pk').values_list('pk','fecha_desembolso','monto_aprobado','grupo'))
-        return Table(('Crédito','Fecha desembolso registrada · Bogotá','Aprobado · COP'),[(c,dt.astimezone(ZONA).isoformat(),v) for c,dt,v,_ in rows],
-                     'Importe aprobado en créditos con fecha registrada. No acredita transferencia ni desembolso neto.',
+        return Table(('Crédito','Fecha de desembolso registrada','Aprobado · COP'),[(c,dt.astimezone(ZONA).isoformat(),v) for c,dt,v,_ in rows],
+                     'Incluye los créditos cuya fecha de desembolso registrada cae en el período. Muestra el monto aprobado, no el dinero que recibió el titular. La fecha por sí sola no confirma la transferencia.',
                      {i:('credito',r[0]) for i,r in enumerate(rows)})
     if key in ('flujos','asientos','recaudo'):
         apps=periodo(DetalleContablePago.objects.filter(credito__in=qs),'fecha_aplicacion',since,end)
@@ -193,19 +193,19 @@ def project(key, qs, since, cut, observed, user, *, company=None, product=None, 
                 fallos=Count('pk', filter=apunte_sin_cuadre()),
                 **{k:Sum(v) for k,v in COMPONENTES.items()}).order_by('mes'))
             return Table(('Mes de aplicación','Asientos','Aplicado · COP'),[(r['mes'].strftime('%Y-%m'),r['n'],r['importe']) for r in rows],
-                         'Meses con aplicaciones en Bogotá. No se interpolan meses sin observaciones.',
+                         'Pagos aplicados al crédito por mes. Los meses sin registros no se cuentan como cero.',
                          {i:('mes',r['mes'].date()) for i,r in enumerate(rows)},
                          chart=dict(labels=[r['mes'].strftime('%Y-%m') for r in rows],values=[r['importe'] for r in rows],
                                     meses={r['mes'].strftime('%Y-%m'):dict(total=r['importe'],values=[r[k] for k in COMPONENTES],fallos=r['fallos']) for r in rows}))
         if cohort == 'sin_cuadre':
             apps = apps.filter(apunte_sin_cuadre())
         rows=bounded(apps.order_by('fecha_aplicacion','pk').values_list('pk','credito_id','pago_id','fecha_aplicacion','monto_total_aplicado',*COMPONENTES.values()))
-        columns=('Asiento','Crédito','Pago','Fecha aplicación · Bogotá','Aplicado','Principal','Interés','Comisión','IVA')
+        columns=('Asiento','Crédito','Pago','Fecha aplicación','Aplicado','Principal','Interés','Comisión','IVA')
         values=[(a,c,p,dt.astimezone(ZONA).isoformat(),*vals) for a,c,p,dt,*vals in rows]
         if indicator == 'descuadre_componentes':
             columns += ('Diferencia · COP',)
             values = [(*r, r[4] - sum(r[5:], ZERO)) for r in values]
-        note = 'Importes en COP. Fecha de aplicación, no fecha valor.'
+        note = 'Un asiento es el registro contable que indica cuánto del pago se aplicó a capital, intereses, comisión e IVA. Se usa la fecha de aplicación, no la de transferencia.'
         if cohort == 'sin_cuadre':
             note = 'Solo apuntes con descuadre de total o capital. ' + note
         return Table(columns,values,note,
@@ -229,9 +229,9 @@ def project(key, qs, since, cut, observed, user, *, company=None, product=None, 
         elif cohort=='distinto':
             pays=pays.filter(posted__isnull=False).exclude(posted=F('monto'))
         rows=bounded(pays.order_by('pk').values_list('pk','credito_id','fecha_pago','monto','posted'))
-        return Table(('Pago','Crédito','Fecha registro · Bogotá','Registrado · COP','Aplicado al corte · COP','Control'),
+        return Table(('Pago','Crédito','Fecha registro','Registrado · COP','Aplicado al corte · COP','Control'),
                      [(p,c,d.astimezone(ZONA).isoformat(),v,a,'Sin detalle' if a is None else 'Coincidente' if a==v else 'Diferencia') for p,c,d,v,a in rows],
-                     'Cohorte por fecha de registro. No limitar los asientos al inicio del período.',{i:('credito',r[1]) for i,r in enumerate(rows)})
+                     'Pagos registrados en el período y su aplicación al crédito hasta la fecha de corte.',{i:('credito',r[1]) for i,r in enumerate(rows)})
     if key=='obligacion':
         if indicator:
             field = 'saldo_pendiente' if indicator == 'cartera_cabecera' else 'capital_pendiente'

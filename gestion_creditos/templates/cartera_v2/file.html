@@ -6,16 +6,7 @@
 {% if level == 'credito' %}<section class="panel"><div class="panelhead"><h2>Pagos registrados</h2><span class="unit">Fecha de registro</span></div><div class="scroll" tabindex="0"><table><thead><tr><th>Pago</th><th>Fecha</th><th>Importe nominal</th><th>Estado</th></tr></thead><tbody>{% for r in rows %}<tr><th>#{{ r.pk }}</th><td>{{ r.fecha_pago|date:'d/m/Y' }}</td><td>{{ r.monto|cop }}</td><td>{{ r.get_estado_display }}</td></tr>{% empty %}<tr><td colspan="4">Sin pagos registrados en el período.</td></tr>{% endfor %}</tbody></table></div></section>{% endif %}
 <section class="panel"><div class="panelhead"><h2>Aplicaciones contables</h2><span class="unit">Fecha de aplicación</span></div>{% for a in entries %}<details class="movement"><summary><span>Aplicación #{{ a.pk }}<small>Pago #{{ a.pago_id }} · {{ a.fecha_aplicacion|date:'d/m/Y H:i' }}</small></span><strong>{{ a.monto_total_aplicado|cop }}</strong></summary><dl class="facts"><div><dt>Capital aplicado</dt><dd>{{ a.capital_aplicado|cop }}</dd></div><div><dt>Principal</dt><dd>{{ a.capital_principal_aplicado|cop }}</dd></div><div><dt>Interés</dt><dd>{{ a.interes_aplicado|cop }}</dd></div><div><dt>Comisión</dt><dd>{{ a.comision_aplicada|cop }}</dd></div><div><dt>IVA</dt><dd>{{ a.iva_aplicado|cop }}</dd></div><div><dt>Método</dt><dd>{{ a.get_metodologia_calculo_display }}</dd></div></dl></details>{% empty %}<p class="empty">Sin aplicaciones en el período.</p>{% endfor %}{% if older or newer %}<div class="pages">{% if newer %}<a href="{{ newer }}">Aplicaciones anteriores</a>{% endif %}{% if older %}<a href="{{ older }}">Más aplicaciones</a>{% endif %}</div>{% endif %}</section>
 {% elif tab == 'documentos' %}<section class="panel"><div class="panelhead"><h2>Documentación privada</h2></div><div class="doclist">{% if docs %}<a hx-boost="false" href="{{ docs }}">{% include 'consola_v2/glyph.html' with glyph='files' %} Consultar documentación privada ↗</a>{% endif %}{% for r in rows %}{% url 'gestion:pago_comprobante' r.pk as receipt %}<article class="doc-item">{% include 'consola_v2/glyph.html' with glyph='files' %}<div><strong>Comprobante de pago #{{ r.pk }}</strong><small class="secondary-line">Privado · {{ r.fecha_pago|date:'d/m/Y' }}</small></div><button type="button" class="btn" data-preview="{{ receipt }}">Vista previa</button><a hx-boost="false" href="{{ receipt }}" download>Descargar</a></article>{% empty %}<p>Sin comprobantes de pago vinculados.</p>{% endfor %}</div>
-<dialog id="doc-review" class="pm-dialog" hx-boost="false" aria-labelledby="doc-title">
-  <header>
-    <h2 id="doc-title">Vista previa privada</h2>
-    <form method="dialog"><button autofocus class="soft-close round-close" aria-label="Cerrar vista previa" title="Cerrar">{% include 'consola_v2/glyph.html' with glyph='close' %}</button></form>
-  </header>
-  <div class="pm-section">
-    <p role="status"></p>
-    <div class="doc-view"></div>
-  </div>
-</dialog></section>
+{% include 'consola_v2/visor.html' %}</section>
 {% elif tab == 'historial' %}<section class="panel"><div class="panelhead"><h2>Transiciones registradas</h2></div><ol class="case-history">{% for r in rows %}<li>
 <time datetime="{{ r.fecha|date:'c' }}">{{ r.fecha|date:'d/m/Y H:i' }}</time>
 <strong>{{ r.get_estado_anterior_display|default:'Sin estado previo registrado' }} → {{ r.get_estado_nuevo_display }}</strong>

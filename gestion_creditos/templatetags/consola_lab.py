@@ -46,3 +46,10 @@ def mes_serie(valor):
     if len(clave) == 7 and clave[:4].isdigit() and clave[4] == '-' and clave[5:] in {f'{i:02}' for i in range(1, 13)}:
         return f'{meses[int(clave[5:])-1]} {clave[:4]}{etiqueta[7:]}'
     return valor
+
+
+@register.filter
+def fecha_local_reporte(valor):
+    """La proyección ya convirtió el instante a la zona local. Conservar el ISO en Excel."""
+    from datetime import datetime
+    return datetime.fromisoformat(valor).strftime('%d/%m/%Y %H:%M:%S') if valor else 'Sin dato'

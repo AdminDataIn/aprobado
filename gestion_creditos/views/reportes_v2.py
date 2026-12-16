@@ -227,7 +227,7 @@ def center(request,section='financieros',download=False):
                                  ('Columna',ctx['metric_column']), ('Total · '+spec.unidad,total if total is not None else MISSING)]
             if key=='indicadores' or indicator:
                 ctx['observed_date'] = today.isoformat()
-                metric_labels.append(('Observación Bogotá',today))
+                metric_labels.append(('Fecha de observación',today))
             parties=participantes(key,table,qs)
             fingerprint=sha256(json.dumps([user.pk,section,focus,table.columns,table.rows,parties,table.note],
                 ensure_ascii=False,sort_keys=True,default=str).encode()).hexdigest()
@@ -239,7 +239,7 @@ def center(request,section='financieros',download=False):
                 if not valid:
                     ctx.update(error='La vista previa cambió o caducó. Revisa el informe antes de descargar.',refresh=url(pageurl,focus))
                     return respond(409)
-                labels=[('Informe',menu[key]),*metric_labels,('Producto',PRODUCTS.get(product,'Todos')),('Corte Bogotá',cut),
+                labels=[('Informe',menu[key]),*metric_labels,('Producto',PRODUCTS.get(product,'Todos')),('Corte',cut),
                         ('Flujos desde' if indicator or key=='indicadores' else 'Desde',since or 'Todo'),
                         ('Empresa ID',company or 'Todas'),('Crédito ID',credit or 'Todos'),('Cohorte',cohort or 'Todas')]
                 if parties is not None:

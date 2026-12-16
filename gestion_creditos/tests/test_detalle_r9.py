@@ -96,7 +96,7 @@ class DetalleIndicadoresR9(PagoBREBBaseMixin, TransactionTestCase):
                 self.assertEqual(sum(Decimal(str(r['Residuo · COP'])) for r in rows), amount)
                 self.assertEqual(Decimal(control['Total · COP']), amount)
                 self.assertEqual(control['Indicador'], label)
-                self.assertEqual(control['Observación Bogotá'], self.hoy.isoformat())
+                self.assertEqual(control['Fecha de observación'], self.hoy.isoformat())
                 self.assertEqual(control['Empresa ID'], str(self.empresa.pk))
 
     def test_centro_de_atencion_solo_desgloses_inconsistentes(self):

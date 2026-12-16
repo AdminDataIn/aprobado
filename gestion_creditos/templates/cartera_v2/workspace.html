@@ -11,9 +11,9 @@
 <small>Originación {{ credit.fecha_solicitud|date:'d/m/Y' }}</small></div>
 <nav class="case-tools" aria-label="Acciones del crédito">
 {% if tab != 'conciliacion' %}{% if manual_contextual %}<a class="btn primary" href="{{ management }}" hx-boost="false">Pago individual o parcial</a>{% endif %}
-{% if grouped %}<a class="btn" href="{{ grouped }}" hx-boost="false">Pago agrupado</a>{% endif %}
-{% if cancel %}<a class="btn" href="{{ cancel }}" hx-boost="false">Cancelación anticipada</a>{% endif %}{% endif %}
-{% if counterpart %}<a hx-boost="false" href="{{ counterpart }}">{{ counterpart_label }} →</a>{% endif %}</nav></header>
+{% if grouped %}<a class="btn pay-group" href="{{ grouped }}" hx-boost="false">Pago agrupado</a>{% endif %}
+{% if cancel %}<a class="btn pay-cancel" href="{{ cancel }}" hx-boost="false">Cancelación anticipada</a>{% endif %}{% endif %}
+{% if counterpart %}<a class="case-origin" hx-boost="false" href="{{ counterpart }}">{{ counterpart_label }} →</a>{% endif %}</nav></header>
 <dl class="money-strip">
 <div><dt>Saldo registrado · COP</dt><dd>{{ credit.saldo_pendiente|cop }}</dd></div>
 <div><dt>Monto aprobado · COP</dt><dd>{{ credit.monto_aprobado|cop }}</dd></div>

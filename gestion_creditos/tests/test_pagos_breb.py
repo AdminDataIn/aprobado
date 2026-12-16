@@ -678,8 +678,20 @@ class PagoBREBArchivosPrivadosTest(PagoBREBBaseMixin, TransactionTestCase):
             403,
         )
 
-    def test_comprobante_admin_tiene_vista_inline_y_descarga_protegidas(self):
+    def test_comprobante_incompleto_no_se_incrusta(self):
         pago = self._reportar()
+        self.client.force_login(self.revisor)
+        preview = self.client.get(reverse('gestion:pago_breb_comprobante_preview', args=[pago.pk]))
+        self.assertEqual(preview['Content-Type'], 'application/octet-stream')
+        self.assertIn('attachment;', preview['Content-Disposition'])
+        self.assertIn('no-store', preview['Cache-Control'])
+        preview.close()
+        with patch.object(type(pago.comprobante), 'open', side_effect=FileNotFoundError):
+            self.assertEqual(self.client.get(reverse('gestion:pago_breb_comprobante_preview', args=[pago.pk])).status_code, 404)
+
+    def test_comprobante_admin_tiene_vista_inline_y_descarga_protegidas(self):
+        from .test_visor_r9 import _pdf
+        pago = self._reportar(comprobante=self._pdf(contenido=_pdf()))
         self.client.force_login(self.revisor)
 
         preview = self.client.get(
@@ -687,6 +699,7 @@ class PagoBREBArchivosPrivadosTest(PagoBREBBaseMixin, TransactionTestCase):
         )
         self.assertEqual(preview.status_code, 200)
         self.assertEqual(preview['Content-Type'], 'application/pdf')
+        self.assertEqual(preview['Cache-Control'], 'private, no-store')
         self.assertIn('inline;', preview['Content-Disposition'])
         preview.close()
 

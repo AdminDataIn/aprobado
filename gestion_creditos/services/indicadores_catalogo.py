@@ -20,7 +20,7 @@ CUOTAS = 'CuotaAmortizacion sobre creditos abiertos; impagas con residuo positiv
 PAGOS = 'HistorialPago EXITOSO; no sumar actas, remanentes ni pagos fallidos.'
 DETALLES = 'DetalleContablePago del credito; no extrapolar a pagos sin detalle.'
 STOCK = 'Saldo observado hoy. No permite saber cuánto se debía en una fecha anterior.'
-FLUJO = 'Se cuenta el día en que se aplicó el asiento en Bogotá, no necesariamente el día de la transferencia.'
+FLUJO = 'Se usa la fecha en que el pago se aplicó al crédito. Puede ser distinta de la fecha de transferencia.'
 C = Indicador
 CATALOGO = {
     'cartera_cabecera': C('Cartera de cabecera', 'Saldo informado, no principal insoluto.', 'sum(saldo_pendiente)', 'Credito', STOCK, ABIERTOS, 'Comparar con plan por obligacion'),
@@ -31,10 +31,10 @@ CATALOGO = {
     'mora_operativa': C('Mora operativa', 'Misma base con exclusiones de politica vigentes.', 'calcular_total_en_mora(creditos)', 'dashboard_metrics', STOCK, CUOTAS, 'Distinguir exclusion de Libranza del vencimiento real'),
     'antiguedad': C('Mayor antiguedad vencida', 'Dias desde el vencimiento impago mas antiguo.', 'hoy-min(vencimiento vencido con residuo)', 'CuotaAmortizacion', STOCK, CUOTAS, 'Sin cuota vencida: no aplica', unidad='dias'),
     'principal_a_riesgo': C('Exposicion de principal a riesgo', 'No equivale a sumar cuotas vencidas.', 'requiere principal certificado y definicion de exposicion', 'Liquidaciones y riesgo', STOCK, ABIERTOS, 'Ratificar exposicion y umbral', 'PENDIENTE_RATIFICACION'),
-    'recaudo_nominal': C('Pagos registrados', 'Importe nominal en el Core, no extracto bancario.', 'sum(monto)', 'HistorialPago', 'fecha_pago (registro), no fecha valor', PAGOS, 'Agrupar asientos por pago antes de comparar'),
+    'recaudo_nominal': C('Pagos registrados', 'Importe nominal en el Core, no extracto bancario.', 'sum(monto)', 'HistorialPago', 'Fecha en que se registró el pago, no la fecha bancaria.', PAGOS, 'Agrupar asientos por pago antes de comparar'),
     'recaudo_aplicado': C('Recaudo imputado', 'Importe contabilizado por fecha de aplicacion.', 'sum(monto_total_aplicado)', 'DetalleContablePago', FLUJO, DETALLES, 'Separar cohortes de registro y aplicacion'),
     'descuadre_componentes': C('Aplicado menos cuatro componentes', 'Control aritmetico, no asignacion de la diferencia.', 'aplicado-principal-interes-comision-iva', 'DetalleContablePago', FLUJO, DETALLES, 'Residuo total + residuo dentro de capital'),
-    'aprobado_fechado': C('Aprobado con fecha de desembolso', 'Monto aprobado registrado, sin fallback a solicitado.', 'sum(monto_aprobado)', 'Credito', 'fecha_desembolso de cabecera', 'Creditos fechados; no equivale a giros', 'Contar cabeceras sin monto'),
+    'aprobado_fechado': C('Aprobado con fecha de desembolso', 'Monto aprobado registrado, sin fallback a solicitado.', 'sum(monto_aprobado)', 'Credito', 'Fecha de desembolso registrada en el crédito. No acredita el giro.', 'Creditos fechados; no equivale a giros', 'Contar cabeceras sin monto'),
     'neto_girado': C('Neto girado acreditado', 'Transferencia efectiva vinculada a la obligacion.', 'sum(netos bancarios conciliados)', 'Movimiento bancario y conciliacion', 'fecha valor bancaria', 'Solo movimientos acreditados; no hay cobertura integral', 'No usar aprobado/solicitado como neto', 'NO_DISPONIBLE'),
 }
 for clave, campo in (

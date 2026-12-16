@@ -1,7 +1,7 @@
 {% load consola_lab %}
 <div id="view" data-level="{{ level }}" data-portfolio="{{ portfolio }}" data-home="{{ home }}" data-directory="{{ directory }}" data-catalog="{{ catalog }}" hx-indicator=".pending" hx-boost="true" hx-target="#principal" hx-swap="innerHTML" hx-push-url="true" hx-history="false">
 <div class="trail" aria-label="Ruta de navegación">{% for name,url in crumbs %}{% if not forloop.last %}<a href="{{ url }}">{{ name }}</a><span aria-hidden="true">/</span>{% else %}<b aria-current="page">{{ name }}</b>{% endif %}{% endfor %}</div>
-<header class="pagehead"><div><span class="eyebrow"><i></i> CONTROL FINANCIERO</span><h1>{{ title }}</h1><p>{% if data.corte %}Corte: {{ data.corte }} · Bogotá · {% endif %}{% if observed_local %}Observado {{ observed_local|date:"H:i" }}{% else %}Consulta administrativa{% endif %}</p></div>
+<header class="pagehead"><div><span class="eyebrow"><i></i> CONTROL FINANCIERO</span><h1>{{ title }}</h1><p>{% if data.corte %}Corte: {{ data.corte }} · {% endif %}{% if observed_local %}Observado {{ observed_local|date:"H:i" }}{% else %}Consulta administrativa{% endif %}</p></div>
 {% if level == 'resumen' %}<a hx-boost="false" class="btn head-report" href="{% url 'gestion:v2r-section' 'financieros' %}?{{ report_params }}">Revisar y exportar</a>{% endif %}
 {% if level == 'resumen' or level == 'catalogo' or level == 'empresas' %}
 <details class="filterbox"><summary class="btn">Filtros</summary><form method="get" hx-sync="#principal:replace" class="filters" action="{{ request.path }}">
