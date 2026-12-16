@@ -159,14 +159,22 @@ body.dark-rail{--ws-surface:#192f3a;--ws-edge:#45606e;--ws-muted:#bfd3df;--ws-bl
 .dark-rail #origin .orig-nav a:not([aria-current]){color:#b9d7ea}.dark-rail #origin .orig-nav a:not([aria-current]):hover{background:#28495a}
 .dark-rail #origin .orig-nav a[aria-current]{background:#215678;color:#fff}
 /* Consolidated review: identity, evidence, and reading rhythm. */
-#console-wait:not([hidden]){position:fixed;inset:12px auto auto 50%;transform:translateX(-50%);display:flex;gap:10px;align-items:center;pointer-events:none;z-index:1200;padding:8px 16px;border:1px solid var(--ws-edge);border-radius:8px;box-shadow:0 3px 14px #142f5021;background:var(--ws-surface);font-size:14px;font-weight:700}
-#console-wait span{width:72px;height:30px;position:relative}
+#console-wait:not([hidden]){
+ position:fixed;inset:7px auto auto 50%;transform:translateX(-50%);z-index:1200;
+ display:flex;align-items:center;gap:16px;pointer-events:none;max-width:calc(100vw - 16px);
+ padding:6px 18px 8px;border-radius:28px;backdrop-filter:blur(14px);
+ background:rgba(225,240,252,.83);box-shadow:0 3px 14px #142f5012;
+ color:#133b5a;font-size:16px;font-weight:700
+}
+#console-wait span{width:72px;height:30px;position:relative;transform:scale(1.32);margin:0 11px}
+body.dark-rail #console-wait:not([hidden]){background:rgba(29,61,83,.94);color:#eaf6ff}
+@media(max-width:900px){#console-wait:not([hidden]){top:60px}}
 #console-wait i{position:absolute;bottom:3px;aspect-ratio:1;border-radius:50%}
 #principal[aria-busy] .pending{display:none}
 #principal .payment-share{display:block;width:min(100%,180px);min-width:120px;height:15px;accent-color:#008477}
 #principal .alert-panel{align-self:start;padding:20px;min-width:0}
 #principal .alert-panel .sectionhead{padding:0 0 16px;flex-wrap:wrap}
-#principal .queues{gap:12px;padding:0;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr))}
+#principal .queues{background:transparent;gap:12px;padding:0;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr))}
 #principal .queues a{padding:12px;line-height:1.45;min-width:0}
 #principal .queues a span{white-space:normal}
 #principal .queues a b{font-weight:800;font-size:19px}
@@ -224,9 +232,90 @@ body.dark-rail{--ws-surface:#192f3a;--ws-edge:#45606e;--ws-muted:#bfd3df;--ws-bl
 }
 @media(max-width: 360px) { #canvas .top .stage {display:none;} }
 body.dark-rail #principal .money-strip .attention {background:#4d3515;border-color:#cf9328;color:#ffe5a3}
-body.dark-rail #principal :is(#collection-period,#company-mode),body.dark-rail #canvas #drawer {
+body.dark-rail #principal :is(#collection-period,#company-mode),body.dark-rail #canvas :is(#drawer,#compact) {
   color-scheme:dark;background:#192f3a;color:#eef8ff;border-color:#7493a6
 }
 body.dark-rail #principal .file-tabs a,body.dark-rail #principal .queues a :is(span,b,svg) {color:#d3ebff}
 body.dark-rail #principal .file-tabs a[aria-current]{color:white;border-bottom-color:#60c6ff}
 body.dark-rail #principal .case-tools .primary {background:#075694;color:white}
+
+/* Consulta y revisión de transferencias. Los formularios clásicos conservan su diseño. */
+#treasury :is(.transfer-head .btn,.transfer-summary dt,.breb-list h2,.transfer-review h2,.transfer-review .btn,.transfer-review summary,.transfer-log summary),
+[data-account-dialog] details summary,.report-heading {
+ display:flex;align-items:center;gap:9px
+}
+#treasury :is(.transfer-head,.transfer-summary,.breb-list,.transfer-review,.transfer-log) svg,
+[data-account-dialog] details svg {flex:none;color:var(--ws-blue)}
+#treasury .transfer-head{padding:18px 0;border:0;gap:14px}
+#treasury .transfer-head .btn{background:var(--ws-tonal);color:var(--ws-blue);border-color:var(--ws-edge)}
+#treasury .transfer-summary{margin:0 0 20px;gap:14px}
+#treasury .transfer-summary>div{border:1px solid var(--ws-edge);border-top:3px solid var(--accent);background:color-mix(in srgb,var(--accent) 6%,var(--ws-surface))}
+.transfer-summary>div:nth-child(1){--accent:#1672db}
+.transfer-summary>div:nth-child(2){--accent:#00877b}
+.transfer-summary>div:nth-child(3){--accent:#8561d7}
+.transfer-summary>div:nth-child(4){--accent:#dc8a16}
+#treasury .transfer-summary dt{font-weight:700;color:var(--ws-muted)}
+#treasury .transfer-summary dt svg{color:var(--accent)}
+#treasury .transfer-summary dd{margin-top:10px}
+#treasury :is(.breb-list,.transfer-review) thead th {background:var(--ws-tonal);color:var(--ws-blue);font-weight:750}
+#treasury :is(.breb-list,.transfer-review) td:nth-last-child(3){font-variant-numeric:tabular-nums}
+#treasury .breb-list tbody td:nth-child(3),#treasury .transfer-review tbody td:nth-child(5){font-weight:750}
+#treasury .transfer-review>form{margin:0;padding:0 18px 18px}
+#treasury .transfer-review .breb-approval-input{min-width:120px;max-width:190px;font-weight:700}
+#treasury .transfer-review>form>.row{
+ grid-template-columns:repeat(3,minmax(0,1fr));align-items:start;gap:18px;
+ padding-top:18px;border-top:1px solid var(--ws-edge)
+}
+.transfer-review>form>.row>div:not(:last-child){display:grid;grid-row:span 2;grid-template-rows:subgrid;row-gap:7px}
+#treasury .transfer-review>form>.row :is(input,textarea){
+ box-sizing:border-box;margin:0;height:42px;min-height:42px;padding:9px 12px;line-height:22px;
+ font-family:inherit;font-size:14px;resize:vertical;border-radius:6px
+}
+#treasury .transfer-review>form>.row>div:last-child{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:12px;justify-content:flex-end}
+#treasury .transfer-review .btn{margin:0;justify-content:center;min-height:42px;font-weight:700;padding:10px 16px}
+#treasury .transfer-review .btn svg{color:inherit}
+#principal #treasury .transfer-review button[name=accion] {background:var(--action);border-color:transparent;color:white}
+.transfer-review button[value=aprobar]{--action:#008452}
+.transfer-review button[value=rechazar]{--action:#d22440}
+.transfer-review button[name=accion]:hover{filter:brightness(.88)}
+#treasury .transfer-review details{border-top:1px solid var(--ws-edge)}
+#treasury :is(.transfer-review,.transfer-log) summary{color:var(--ws-blue);font-weight:700;cursor:pointer}
+#treasury .transfer-log summary{padding:16px}
+body.dark-rail #treasury .transfer-review :is(input:not([type=checkbox]),select,textarea){background:#102735;color:#eef8ff;border-color:#648394}
+body.dark-rail #treasury .transfer-review textarea::placeholder{color:#b7cddc}
+body.dark-rail #treasury .transfer-summary dt svg{color:color-mix(in srgb,var(--accent) 60%,white)}
+body.dark-rail #principal .queues a:after{color:#9bd6ff}
+body.dark-rail #principal #reports :is(.r-tools,.r-sub){background:transparent}
+body.dark-rail #reports .r-filter label{color:var(--muted)}
+body.dark-rail #reports .r-filter :is(input,select){background:#152e3c;color:#eef8ff;border-color:#698696}
+body.dark-rail #reports .r-filter input::placeholder{color:#bcd0dd}
+body.dark-rail #principal #reports .r-sub a:not([aria-current]){background:var(--paper);color:#bae4ff;border-color:#62849b}
+body.dark-rail main[aria-busy=true] :is(.kpi,.chart,.trend,.scroll,.r-table){background-image:linear-gradient(100deg,#182932 20%,#294450 46%,#182932 70%)}
+body.dark-rail #canvas #compact:hover{background:#29495d}
+@media(max-width:900px){
+ #treasury .transfer-review>form>.row{grid-template-columns:1fr;gap:14px}
+ #treasury .transfer-review>form>.row>div:not(:last-child){row-gap:6px}
+ #treasury .transfer-review>form>.row>div:last-child{justify-content:flex-start;gap:8px}
+ #treasury .transfer-review .btn{padding:10px;font-size:13px}
+}
+@media(max-width:375px){
+ #treasury .transfer-review>form>.row>div:last-child{display:grid;grid-template-columns:minmax(0,1fr) auto}
+ #treasury .transfer-review .btn{white-space:normal;gap:6px;padding:8px;line-height:1.3}
+}
+#principal .balance-grid tbody td:first-child{white-space:normal;overflow-wrap:anywhere;min-width:13rem}
+#principal .balance-grid table{min-width:34rem}
+#principal .balance-grid :is(th,td):not(:first-child){white-space:normal}
+#principal .balance-grid tbody td:nth-child(3){white-space:nowrap}
+
+#reports .r-tools{margin-bottom:16px}
+#reports .r-note{margin-bottom:18px;line-height:1.55}
+.report-heading .metric-help{border-radius:50%;background:var(--ws-tonal);color:var(--ws-blue);width:32px;height:32px;justify-content:center;flex:none}
+.metric-help:hover,.metric-help:focus-visible{outline:2px solid var(--ws-blue);outline-offset:2px}
+.metric-detail .r-meta{display:block;margin-top:6px}
+.metric-detail .metric-summary{margin:12px 0 22px;padding:12px 16px;background:var(--ws-tonal);border-radius:6px;color:var(--ws-blue);line-height:1.6}
+#principal .balance-grid :is(th,td):not(:first-child){text-align:center;vertical-align:middle;font-variant-numeric:tabular-nums}
+#principal .balance-grid td:nth-child(3){font-weight:750}
+[data-account-dialog] details{padding:0;border-bottom:1px solid var(--ws-edge)}
+[data-account-dialog] details summary{padding:15px 2px;color:var(--ws-blue);font-weight:700;cursor:pointer}
+[data-account-dialog] details ul{margin:0 0 16px;line-height:1.7;overflow-wrap:anywhere}
+[data-account-dialog] section>.notice{margin-top:18px}
