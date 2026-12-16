@@ -433,3 +433,15 @@ tr[data-location-row]{cursor:pointer}
   #treasury .act-grid .recon-total{grid-column:1/-1}
   .act-columns{margin:0 10px 12px}
 }
+#executives .exec-firms{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border:1px solid transparent;border-radius:6px;background:var(--ws-tonal);color:var(--ws-blue);white-space:nowrap;font:inherit;font-weight:600;cursor:pointer}
+#executives .exec-firms:is(:hover,:focus-visible){border-color:currentColor}
+#linked-firms{width:min(540px,94vw)}
+#linked-firms header small{margin-top:5px;overflow-wrap:anywhere}
+#linked-firms .firm-search{display:flex;align-items:center;gap:12px;padding:16px 18px}
+#linked-firms label{display:flex;flex:1;align-items:center;position:relative;min-width:0}
+#linked-firms label svg{position:absolute;left:10px;pointer-events:none;color:var(--ws-muted)}
+#principal #linked-firms input{width:100%;padding-left:34px;min-width:0}
+#linked-firms input::placeholder{color:var(--ws-muted)}
+#linked-firms .firm-list{margin:0 18px 12px;max-height:min(43dvh,380px);overscroll-behavior:contain}
+#linked-firms li[hidden]{display:none}
+#linked-firms p{margin:0 18px 18px;color:var(--ws-muted)}

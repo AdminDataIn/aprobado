@@ -37,7 +37,12 @@
   <table><thead><tr><th>Ejecutivo</th><th>Empresas</th><th>Activos</th><th>Pagados</th><th>Colocado</th><th>Generada</th><th>Pagada</th><th>Pendiente</th><th>Saldo de cartera</th></tr></thead>
   <tbody>{% for item in asesores_summary %}
     <tr><th scope="row"><a href="?asesor={{ item.asesor.pk }}">{{ item.asesor.nombre }}</a><small>{{ item.asesor.cedula }}</small></th>
-    <td>{% if item.empresas_count %}<details><summary>{{ item.empresas_count }} vinculada{{ item.empresas_count|pluralize:"s" }}</summary><ul>{% for empresa in item.empresas_qs %}<li>{{ empresa.nombre }}</li>{% endfor %}</ul></details>{% else %}0{% endif %}</td>
+    <td>{% if item.empresas_count %}
+      <button type="button" class="exec-firms" data-executive="{{ item.asesor.nombre }}" aria-haspopup="dialog" aria-controls="linked-firms">
+        {% include 'consola_v2/glyph.html' with glyph='building' %} {{ item.empresas_count }} vinculada{{ item.empresas_count|pluralize:"s" }}
+      </button>
+      <template>{% for empresa in item.empresas_qs %}<li><b>{{ empresa.nombre }}</b>{% if empresa.razon_social and empresa.razon_social != empresa.nombre %}<small>{{ empresa.razon_social }}</small>{% endif %}</li>{% endfor %}</template>
+    {% else %}0{% endif %}</td>
     <td>{{ item.creditos_activos }}</td><td>{{ item.creditos_pagados }}</td><td>{{ item.monto_colocado|cop }}</td>
     <td>{{ item.comision_generada|cop }}</td><td>{{ item.comision_pagada|cop }}</td><td><strong>{{ item.comision_pendiente|cop }}</strong></td><td>{{ item.saldo_cartera|cop }}</td></tr>
   {% empty %}<tr><td colspan="9">No hay ejecutivos activos.</td></tr>{% endfor %}</tbody></table></div>
@@ -50,6 +55,17 @@
     <td>{% if pago.comprobante %}<a href="{% documento_url pago.comprobante %}" target="_blank" rel="noopener">Ver soporte</a>{% else %}Sin soporte{% endif %}</td><td>{{ pago.monto|cop }}</td></tr>
   {% empty %}<tr><td colspan="5">No hay pagos registrados para esta selección.</td></tr>{% endfor %}</tbody></table></div>
 </section>
+<dialog class="pm-dialog" id="linked-firms" aria-labelledby="firms-title" aria-describedby="firm-owner">
+  <header><div><h2 id="firms-title">Empresas vinculadas</h2><small id="firm-owner"></small></div>
+    <form method="dialog"><button class="soft-close round-close" aria-label="Cerrar">{% include 'consola_v2/glyph.html' with glyph='close' %}</button></form>
+  </header>
+  <div class="firm-search">
+    <label>{% include 'consola_v2/glyph.html' with glyph='search' %}<input type="search" aria-label="Buscar empresa" placeholder="Nombre o razón social" autocomplete="off" autofocus></label>
+    <span class="badge" role="status"></span>
+  </div>
+  <ul class="firm-list" tabindex="0" aria-label="Empresas vinculadas"></ul>
+  <p hidden>Sin empresas que coincidan con la búsqueda.</p>
+</dialog>
 {% if can_register %}
 <dialog class="pm-dialog" id="exec-payment" aria-labelledby="payment-title" {% if pago_comision_form.errors %}data-invalid{% endif %}>
   <header><h2 id="payment-title">Registrar pago de comisión</h2><form method="dialog"><button class="soft-close round-close" aria-label="Cerrar">{% include 'consola_v2/glyph.html' with glyph='close' %}</button></form></header>

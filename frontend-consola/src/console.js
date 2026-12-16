@@ -372,9 +372,9 @@ function initReviewControls(){
 }
 initReviewControls();window.addEventListener('pageshow',initReviewControls);document.body.addEventListener('htmx:afterSettle',initReviewControls);
 
+const clean=value=>value.normalize('NFD').replace(/\p{M}/gu,'').trim().toLowerCase();
 // The obligations backend accepts a company name, never a free-text fragment.
 function checkCompany(input){
- const clean=value=>value.normalize('NFD').replace(/\p{M}/gu,'').trim().toLowerCase();
  const q=clean(input.value);
  if(!q){input.value='';input.setCustomValidity('');return}
  const choices=Array.from(input.list.options,o=>o.value);
@@ -420,4 +420,34 @@ if(payment){
   document.querySelector('[data-pay-open]').addEventListener('click',()=>payment.showModal());
   showAccount(!payment.hasAttribute('data-invalid')&&!amount.value);
   if(payment.hasAttribute('data-invalid'))payment.showModal();
+}
+
+const firms=document.querySelector('#linked-firms');
+if(firms){
+  const search=firms.querySelector('input');
+  const list=firms.querySelector('ul');
+  const count=firms.querySelector('[role=status]');
+  const empty=firms.querySelector('p');
+  function filterFirms(){
+    const query=clean(search.value);
+    let shown=0;
+    for(const row of list.children){
+      row.hidden=!clean(row.textContent).includes(query);
+      if(!row.hidden)shown++;
+    }
+    count.textContent=shown+' de '+list.children.length;
+    empty.hidden=shown!==0;
+    list.hidden=shown===0;
+    list.scrollTop=0;
+  }
+  search.addEventListener('input',filterFirms);
+  for(const button of document.querySelectorAll('.exec-firms')){
+    button.addEventListener('click',()=>{
+      firms.querySelector('#firm-owner').textContent=button.dataset.executive;
+      list.replaceChildren(button.nextElementSibling.content.cloneNode(true));
+      search.value='';
+      filterFirms();
+      firms.showModal();
+    });
+  }
 }
