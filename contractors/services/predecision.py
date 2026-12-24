@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
 from decimal import Decimal
 
+from contractors.datacredito.enriquecidos import VERSION_INDICATIVA
 from contractors.models import (
     BandaScorePrestador,
     ConfiguracionScorePrestador,
@@ -126,6 +127,12 @@ def evaluar_predecision_formal_prestador(
 
 
 def _evaluar_predecision_fuente_unica(*, solicitud, politica, datacredito):
+    normalizado = getattr(datacredito, 'resultado_normalizado', None)
+    if getattr(normalizado, 'version_normalizador', None) == VERSION_INDICATIVA:
+        return _resultado_formal(
+            PredecisionPrestadorAudit.Resultado.REQUIERE_REVISION_MANUAL,
+            razones=('La evidencia indicativa no autoriza una decisión de fuente única.',),
+        )
     estado_dc = str(getattr(datacredito, 'estado', '') or '')
     if estado_dc in {'ERROR_TRANSITORIO', 'ERROR_PERMANENTE'}:
         return _resultado_formal(
@@ -277,7 +284,8 @@ def _evaluar_predecision_dual(*, solicitud, politica, centrales):
         for nombre, resultado, requerido in fuentes_requeridas
         if requerido and not _consulta_exitosa_con_snapshot(resultado)
     ]
-    if faltantes:
+    indicativa = getattr(centrales, 'fuente', None) == VERSION_INDICATIVA
+    if faltantes and not indicativa:
         resultado = (
             PredecisionPrestadorAudit.Resultado.REQUIERE_REVISION_MANUAL
             if centrales.estado_global in {ESTADO_REVISION_MANUAL, ESTADO_PARCIAL}
@@ -309,6 +317,14 @@ def _evaluar_predecision_dual(*, solicitud, politica, centrales):
         )
 
     score = evaluar_score_prestador(solicitud, politica, centrales)
+    if indicativa:
+        return _resultado_formal(
+            PredecisionPrestadorAudit.Resultado.REQUIERE_REVISION_MANUAL,
+            score=score,
+            razones=('Evaluación indicativa UAT, sin autorización para decidir.',
+                     *(f'{nombre}: insumo no utilizable.' for nombre in faltantes)),
+            alertas=centrales.alertas,
+        )
     bloqueos = list(score.bloqueos)
     relacion = score.variables_calculadas.get('relacion_cuota_ingreso')
     if relacion is not None and Decimal(relacion) > politica.cuota_ingreso_maxima:

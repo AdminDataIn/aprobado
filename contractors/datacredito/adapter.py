@@ -7,6 +7,9 @@ from contractors.datacredito.dto import (
     ResultadoNormalizadoDatacreditoPrestador,
     ResultadoProveedorDatacreditoPrestador,
 )
+from contractors.datacredito.enriquecidos import (
+    VERSION_INDICATIVA, aplica_perfil, obligaciones_hdc, perfil_valido, puntaje_pn,
+)
 from integrations.datacredito.decisor_client import consultar_midecisor_persona_natural
 from integrations.datacredito.dto import (
     ESTADO_ERROR_TEMPORAL,
@@ -22,10 +25,16 @@ from integrations.datacredito.normalizadores import (
     normalizar_midecisor_pn,
     VERSION_NORMALIZADOR,
 )
+from integrations.datacredito.settings import obtener_configuracion_datacredito
 from integrations.models import ConsultaDatacreditoSnapshot
 
 
 def consultar_proveedor_datacredito_prestador(solicitud, *, servicio):
+    config = obtener_configuracion_datacredito()
+    indicativo = aplica_perfil(solicitud, config)
+    if indicativo and not perfil_valido(config):
+        raise ValueError('perfil_uat_no_verificado')
+    opciones = {'cotejar': True} if indicativo else {}
     apellidos = (solicitud.apellidos or '').split()
     apellido = apellidos[0].upper() if apellidos else ''
     if servicio == ConsultaDatacreditoSnapshot.Servicio.DECISOR:
@@ -34,32 +43,48 @@ def consultar_proveedor_datacredito_prestador(solicitud, *, servicio):
                 tipo_identificacion=solicitud.tipo_documento,
                 numero_identificacion=solicitud.numero_documento,
                 apellido_razon_social=apellido,
-            )
+            ), **opciones,
         )
         codigo_funcional = respuesta.codigo_funcional or respuesta.response_code or ''
-        try:
-            normalizado = normalizar_midecisor_pn(respuesta.raw_sanitizado)
-        except (TypeError, ValueError, ArithmeticError):
-            return ResultadoProveedorDatacreditoPrestador(
-                estado_snapshot=ConsultaDatacreditoSnapshot.Estado.ERROR_PERMANENTE,
-                resultado_normalizado=ResultadoNormalizadoDatacreditoPrestador(),
-                codigo_http=respuesta.status_code,
-                codigo_funcional=str(codigo_funcional)[:60],
-                error_codigo='respuesta_funcional_indeterminada',
-                error_tipo='RESPUESTA_INVALIDA',
-            )
+        normalizar, admitir = normalizar_midecisor_pn, puntaje_pn
     elif servicio == ConsultaDatacreditoSnapshot.Servicio.HISTORIAL:
         respuesta = consultar_historial_credito(
             EntradaHistorialCredito(
                 tipo_identificacion=solicitud.tipo_documento,
                 numero_identificacion=solicitud.numero_documento,
                 apellido=apellido,
-            )
+            ), **opciones,
         )
-        normalizado = normalizar_historial_credito(respuesta.raw_sanitizado)
         codigo_funcional = respuesta.response_code or ''
+        normalizar, admitir = normalizar_historial_credito, obligaciones_hdc
     else:
         raise ValueError('servicio_datacredito_no_soportado')
+
+    try:
+        normalizado = normalizar(respuesta.raw_sanitizado)
+        if indicativo:
+            normalizado = admitir(respuesta, normalizado)
+    except (TypeError, ValueError, ArithmeticError):
+        if not indicativo and servicio == 'historial':
+            raise
+        return ResultadoProveedorDatacreditoPrestador(
+            estado_snapshot=ConsultaDatacreditoSnapshot.Estado.ERROR_PERMANENTE,
+            resultado_normalizado=ResultadoNormalizadoDatacreditoPrestador(),
+            codigo_http=respuesta.status_code,
+            codigo_funcional=str(codigo_funcional)[:60],
+            error_codigo='respuesta_funcional_indeterminada',
+            error_tipo='RESPUESTA_INVALIDA',
+        )
+    if normalizado is None:
+        return ResultadoProveedorDatacreditoPrestador(
+            estado_snapshot=ConsultaDatacreditoSnapshot.Estado.SIN_INFORMACION,
+            resultado_normalizado=ResultadoNormalizadoDatacreditoPrestador(
+                servicio_fuente=servicio, version_normalizador=VERSION_INDICATIVA,
+                fecha_consulta=timezone.now().isoformat(),
+            ),
+            codigo_http=respuesta.status_code,
+            codigo_funcional=str(codigo_funcional)[:60],
+        )
 
     if normalizado.estado == ESTADO_EXITOSA_CON_INFORMACION and normalizado.disponible:
         estado = ConsultaDatacreditoSnapshot.Estado.EXITOSO
@@ -73,6 +98,12 @@ def consultar_proveedor_datacredito_prestador(solicitud, *, servicio):
     else:
         estado = ConsultaDatacreditoSnapshot.Estado.ERROR_PERMANENTE
     resultado = _proyectar_resultado_allowlist(normalizado, servicio=servicio)
+    if indicativo:
+        resultado = replace(
+            resultado, version_normalizador=VERSION_INDICATIVA,
+            score_externo=resultado.score_externo if servicio == 'decisor' else None,
+            cuota_mensual_total=resultado.cuota_mensual_total if servicio == 'historial' else None,
+        )
     if servicio == 'decisor' and estado == ConsultaDatacreditoSnapshot.Estado.EXITOSO:
         # Persist only module integrity, not raw or free provider messages.
         modulo = respuesta.raw_sanitizado
@@ -80,7 +111,7 @@ def consultar_proveedor_datacredito_prestador(solicitud, *, servicio):
             modulo = modulo.get(clave) if isinstance(modulo, Mapping) else None
         resultado = replace(resultado, ingreso_estimado_modulo_valido=bool(
             isinstance(modulo, Mapping) and modulo.get('conInformacion') is True
-            and modulo.get('msjExcepcion') in (None, '')
+            and modulo.get('msjExcepcion') in (None, '') and not indicativo
         ))
     return ResultadoProveedorDatacreditoPrestador(
         estado_snapshot=estado,

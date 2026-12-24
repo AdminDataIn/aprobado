@@ -21,3 +21,15 @@ def homologar_tipo_identificacion(tipo):
     if valor not in TIPOS_IDENTIFICACION:
         raise DatacreditoConfigError('Tipo de identificacion no soportado para Prestadores.')
     return TIPOS_IDENTIFICACION[valor]
+
+
+def coincide_titular(entrada, numero, tipo):
+    """Comparar antes de sanitizar; nunca inferir coincidencia por la máscara."""
+    try:
+        return (
+            isinstance(numero, (str, int))
+            and str(numero).strip() == str(entrada.numero_identificacion).strip()
+            and homologar_tipo_identificacion(tipo) == homologar_tipo_identificacion(entrada.tipo_identificacion)
+        )
+    except DatacreditoConfigError:
+        return False

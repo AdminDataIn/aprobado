@@ -12,11 +12,13 @@ from integrations.datacredito.exceptions import (
     DatacreditoTimeoutError,
 )
 from integrations.datacredito.http import crear_session_datacredito
-from integrations.datacredito.identificacion import homologar_tipo_identificacion, validar_campos_titular
+from integrations.datacredito.identificacion import (
+    coincide_titular, homologar_tipo_identificacion, validar_campos_titular,
+)
 from integrations.datacredito.settings import obtener_configuracion_datacredito
 
 
-def consultar_historial_credito(entrada: EntradaHistorialCredito, session=None):
+def consultar_historial_credito(entrada: EntradaHistorialCredito, session=None, *, cotejar=False):
     configuracion = validar_consumo_real_habilitado(obtener_configuracion_datacredito())
     if configuracion.parametros_historial_error:
         raise DatacreditoConfigError(configuracion.parametros_historial_error)
@@ -84,11 +86,19 @@ def consultar_historial_credito(entrada: EntradaHistorialCredito, session=None):
     except (ValueError, TypeError):
         raise DatacreditoProviderError('Respuesta HDC no interpretable.', servicio='historial',
             etapa='PARSEO_JSON', http_status=respuesta.status_code, error_tipo='RESPUESTA_INVALIDA') from None
+    evidencia = {}
+    if cotejar:
+        atributos = cuerpo.get('ReportHDCplus', {}).get('identifyingAttributes')
+        persona = atributos.get('personId', atributos) if isinstance(atributos, dict) else None
+        evidencia['titular_coincide'] = isinstance(persona, dict) and coincide_titular(
+            entrada, persona.get('personIdNumber'), persona.get('personIdType')
+        )
     return ResultadoHistorialCreditoRawSeguro(
         status_code=respuesta.status_code,
         response_code=codigo,
         raw_sanitizado=_sanitizar_raw(cuerpo),
         metadata_segura={
+            **evidencia,
             'endpoint': 'historial_credito',
             'status_code': respuesta.status_code,
             'documento_enmascarado': _enmascarar_documento(entrada.numero_identificacion),

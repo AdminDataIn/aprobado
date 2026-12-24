@@ -1,4 +1,7 @@
+from dataclasses import replace
+
 from contractors.datacredito.dto import ResultadoCentralesPrestador
+from contractors.datacredito.enriquecidos import VERSION_INDICATIVA
 from contractors.models import ConfiguracionScorePrestador
 from contractors.services.datacredito_evaluacion import (
     REUTILIZAR_SI_VIGENTE,
@@ -90,7 +93,29 @@ def obtener_evaluacion_centrales_prestador(
         resultado.estado == ConsultaDatacreditoSnapshot.Estado.EXITOSO
         for _nombre, resultado, _requerido, _permite in evaluaciones
     )
+    # Solo el par cotejado es calculable. Nunca certifica las fuentes para V3.
+    indicativa = all(
+        fuente and fuente.snapshot_id and fuente.estado in {'EXITOSO', 'SIN_INFORMACION'}
+        and fuente.resultado_normalizado
+        and fuente.resultado_normalizado.version_normalizador == VERSION_INDICATIVA
+        for fuente in (decisor, historial)
+    )
+    if indicativa:
+        # Conservar trazabilidad en el snapshot, no entregar DTO vacío al motor.
+        if historial.estado == 'SIN_INFORMACION':
+            historial = replace(historial, resultado_normalizado=None)
+        if decisor.estado == 'SIN_INFORMACION':
+            decisor = replace(decisor, resultado_normalizado=None)
+        estado_global = ESTADO_REVISION_MANUAL
+        completa = False
+    elif any(getattr(r.resultado_normalizado, 'version_normalizador', None) == VERSION_INDICATIVA
+             for _, r, _, _ in evaluaciones):
+        # No mezclar versiones, ni usar un módulo aislado ante un error global.
+        completa = False
+        if estado_global != ESTADO_NO_EVALUABLE:
+            estado_global = ESTADO_REVISION_MANUAL
     return ResultadoCentralesPrestador(
+        fuente=VERSION_INDICATIVA if indicativa else ResultadoCentralesPrestador.fuente,
         decisor=decisor,
         historial=historial,
         estado_global=estado_global,

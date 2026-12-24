@@ -11,6 +11,7 @@ from django.db.models.functions import Cast
 from django.utils import timezone
 
 from contractors.datacredito.adapter import consultar_proveedor_datacredito_prestador
+from contractors.datacredito.enriquecidos import VERSION_INDICATIVA, aplica_perfil, perfil_valido
 from contractors.datacredito.dto import (
     ResultadoConsultaDatacreditoPrestador,
     ResultadoNormalizadoDatacreditoPrestador,
@@ -68,6 +69,8 @@ def obtener_evaluacion_datacredito_prestador(
     configuracion = obtener_configuracion_datacredito()
     servicio = str(servicio or configuracion.default_service or '').lower()
     error_configuracion = _validar_configuracion(configuracion, servicio)
+    if aplica_perfil(solicitud, configuracion) and not perfil_valido(configuracion):
+        error_configuracion = 'perfil_uat_no_verificado'
     if error_configuracion:
         return _resultado_controlado(
             estado=ESTADO_NO_CONFIGURADO,
@@ -269,6 +272,8 @@ def construir_fingerprint_datacredito(
         ).hexdigest(),
         'endpoint': configuracion.historial_url if servicio == 'historial' else configuracion.midecisor_url,
     }
+    if aplica_perfil(solicitud, configuracion):
+        parametros['perfil_pn'] = [VERSION_INDICATIVA, str(solicitud.pk), perfil_valido(configuracion)]
     if servicio == ConsultaDatacreditoSnapshot.Servicio.HISTORIAL:
         parametros['product_id'] = configuracion.credenciales_servicio_historial.product_id
         parametros['info_account_type'] = (

@@ -4,19 +4,20 @@ from integrations.datacredito.auth import SERVICIO_DECISOR, invalidar_token, obt
 from integrations.datacredito.dto import EntradaMiDecisor, ResultadoMiDecisorRawSeguro
 from integrations.datacredito.exceptions import DatacreditoProviderError, DatacreditoTimeoutError
 from integrations.datacredito.http import crear_session_datacredito
+from integrations.datacredito.identificacion import coincide_titular
 from integrations.datacredito.normalizadores import _codigos_midecisor, _normalizar_codigo_midecisor
 from integrations.datacredito.settings import obtener_configuracion_datacredito
 
 
-def consultar_midecisor_persona_natural(entrada: EntradaMiDecisor, session=None):
-    return _consultar_midecisor(entrada, tipo_persona='persona_natural', session=session)
+def consultar_midecisor_persona_natural(entrada: EntradaMiDecisor, session=None, *, cotejar=False):
+    return _consultar_midecisor(entrada, tipo_persona='persona_natural', session=session, cotejar=cotejar)
 
 
 def consultar_midecisor_persona_juridica(entrada: EntradaMiDecisor, session=None):
     return _consultar_midecisor(entrada, tipo_persona='persona_juridica', session=session)
 
 
-def _consultar_midecisor(entrada, tipo_persona, session=None):
+def _consultar_midecisor(entrada, tipo_persona, session=None, *, cotejar=False):
     configuracion = validar_consumo_real_habilitado(obtener_configuracion_datacredito())
     payload = entrada.como_payload()
     cliente_http = session if session is not None else crear_session_datacredito(configuracion)
@@ -82,12 +83,20 @@ def _consultar_midecisor(entrada, tipo_persona, session=None):
             causa_clase=exc.__class__.__name__,
         ) from None
     response_code = _buscar_response_code(cuerpo)
+    evidencia = {}
+    if cotejar:
+        contenido = cuerpo.get('content')
+        info = contenido.get('infoTransaccion') if isinstance(contenido, dict) else None
+        evidencia['titular_coincide'] = isinstance(info, dict) and coincide_titular(
+            entrada, info.get('numeroIdDigitado'), info.get('tipoIdDigitado')
+        )
     return ResultadoMiDecisorRawSeguro(
         status_code=respuesta.status_code,
         response_code=response_code,
         codigo_funcional=_codigo_funcional_midecisor(cuerpo),
         raw_sanitizado=_sanitizar_raw(cuerpo),
         metadata_segura={
+            **evidencia,
             'tipo_persona': tipo_persona,
             'endpoint': 'midecisor',
             'status_code': respuesta.status_code,
