@@ -1,4 +1,5 @@
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 import re
@@ -13,6 +14,7 @@ from integrations.datacredito.dto import (
     ESTADO_EXITOSA_CON_INFORMACION,
     ESTADO_EXITOSA_SIN_INFORMACION,
     ESTADO_IDENTIFICACION_NO_ENCONTRADA,
+    ESTADO_PARCIAL_INDICATIVO,
     FUENTE_HISTORIAL_CREDITO,
     FUENTE_MIDECISOR,
     FUENTE_SCORE_HISTORIA_CREDITO,
@@ -22,6 +24,7 @@ from integrations.datacredito.dto import (
     NIVEL_RIESGO_MEDIO,
     NIVEL_RIESGO_NO_DISPONIBLE,
     ResultadoDatacreditoNormalizado,
+    ResultadoMiDecisorRawSeguro,
 )
 
 
@@ -69,7 +72,10 @@ HDC_ESTADOS = {
 }
 
 
-def normalizar_midecisor_pn(raw):
+def normalizar_midecisor_pn(raw, *, admitir_puntaje=None):
+    """El perfil opcional recibe el sobre cotejado, nunca solo el JSON del proveedor."""
+    if admitir_puntaje is not None and not isinstance(raw, ResultadoMiDecisorRawSeguro):
+        raise ValueError('sobre_pn_requerido')
     datos = _como_dict(raw)
     content = _path(datos, 'content') or {}
     respuesta = _path(content, 'respuesta') or {}
@@ -80,6 +86,7 @@ def normalizar_midecisor_pn(raw):
     codigo_hc = codigos.get('HC')
     codigo_tx = codigos.get('TX')
     estado = _estado_midecisor(
+        perfil_indicativo=admitir_puntaje is not None,
         codigo_hc=codigo_hc, codigo_tx=codigo_tx, con_informacion=con_informacion,
         status=_path(datos, 'status'), status_content=_path(content, 'status'),
         estructura_valida=(
@@ -94,7 +101,7 @@ def normalizar_midecisor_pn(raw):
     )
     error_codigo, error_tipo = MIDECISOR_ERRORES.get(estado, (None, None))
     if estado != ESTADO_EXITOSA_CON_INFORMACION:
-        return ResultadoDatacreditoNormalizado(
+        oficial = ResultadoDatacreditoNormalizado(
             disponible=False, fuente=FUENTE_MIDECISOR, servicio=FUENTE_MIDECISOR,
             estado=estado, con_informacion=con_informacion,
             codigo_respuesta=codigo_hc, response_code=codigo_hc,
@@ -104,9 +111,32 @@ def normalizar_midecisor_pn(raw):
                 'error_codigo': error_codigo,
             },
         )
-    return _extraer_campos_midecisor_pn(
-        datos, estado=estado, con_informacion=con_informacion,
-        codigo_hc=codigo_hc, codigo_tx=codigo_tx,
+    else:
+        oficial = _extraer_campos_midecisor_pn(
+            datos, estado=estado, con_informacion=con_informacion,
+            codigo_hc=codigo_hc, codigo_tx=codigo_tx,
+        )
+    if admitir_puntaje is None:
+        return oficial
+
+    admitido = admitir_puntaje(raw, oficial)
+    if admitido is None:
+        return ResultadoDatacreditoNormalizado(
+            disponible=False, fuente=FUENTE_MIDECISOR, servicio=FUENTE_MIDECISOR,
+            estado=ESTADO_EXITOSA_SIN_INFORMACION, con_informacion=False,
+            codigo_respuesta=codigo_hc, response_code=codigo_hc, requiere_revision_manual=True,
+            metadata_segura={'estado': ESTADO_EXITOSA_SIN_INFORMACION,
+                             'codigo_hc': codigo_hc, 'codigo_tx': codigo_tx},
+        )
+    if estado != ESTADO_EXITOSA_SIN_INFORMACION:
+        return admitido
+    # Un módulo válido no convierte HC14 en un informe completo.
+    return replace(
+        admitido, estado=ESTADO_PARCIAL_INDICATIVO, disponible=False,
+        requiere_revision_manual=True, viable=None, monto_sugerido=None,
+        valor_cuota_total=None, ingreso_estimado=None,
+        alertas_resumen=(*admitido.alertas_resumen, 'midecisor:puntaje_indicativo_parcial'),
+        metadata_segura={**admitido.metadata_segura, 'estado': ESTADO_PARCIAL_INDICATIVO},
     )
 
 
@@ -492,7 +522,7 @@ def _modulos_midecisor_validos(respuesta):
     return True
 
 
-def _estado_midecisor(*, codigo_hc, codigo_tx, con_informacion, status=None,
+def _estado_midecisor(*, codigo_hc, codigo_tx, con_informacion, perfil_indicativo=False, status=None,
                      status_content=None, estructura_valida=True,
                      validacion_presente=True, contiene_informacion=False):
     if not estructura_valida:
@@ -513,6 +543,9 @@ def _estado_midecisor(*, codigo_hc, codigo_tx, con_informacion, status=None,
     status_content = ' '.join(status_content.split()).upper() if isinstance(status_content, str) else ''
     if status != 'ACCEPTED' or status_content != '202 ACCEPTED':
         return 'RESPUESTA_INCONSISTENTE'
+    if perfil_indicativo and (codigo_hc, codigo_tx) == ('14', '05'):
+        # El adaptador valida origen, titular, consistencia global y módulo antes de usarlo.
+        return ESTADO_EXITOSA_SIN_INFORMACION
     if not validacion_presente or con_informacion is None:
         return ESTADO_ERROR_TECNICO
     if codigo_hc == '13':

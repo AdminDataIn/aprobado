@@ -16,6 +16,7 @@ from integrations.datacredito.dto import (
     ESTADO_EXITOSA_CON_INFORMACION,
     ESTADO_EXITOSA_SIN_INFORMACION,
     ESTADO_IDENTIFICACION_NO_ENCONTRADA,
+    ESTADO_PARCIAL_INDICATIVO,
     EntradaHistorialCredito,
     EntradaMiDecisor,
 )
@@ -46,7 +47,6 @@ def consultar_proveedor_datacredito_prestador(solicitud, *, servicio):
             ), **opciones,
         )
         codigo_funcional = respuesta.codigo_funcional or respuesta.response_code or ''
-        normalizar, admitir = normalizar_midecisor_pn, puntaje_pn
     elif servicio == ConsultaDatacreditoSnapshot.Servicio.HISTORIAL:
         respuesta = consultar_historial_credito(
             EntradaHistorialCredito(
@@ -56,14 +56,18 @@ def consultar_proveedor_datacredito_prestador(solicitud, *, servicio):
             ), **opciones,
         )
         codigo_funcional = respuesta.response_code or ''
-        normalizar, admitir = normalizar_historial_credito, obligaciones_hdc
     else:
         raise ValueError('servicio_datacredito_no_soportado')
 
     try:
-        normalizado = normalizar(respuesta.raw_sanitizado)
-        if indicativo:
-            normalizado = admitir(respuesta, normalizado)
+        if servicio == ConsultaDatacreditoSnapshot.Servicio.DECISOR:
+            normalizado = normalizar_midecisor_pn(
+                respuesta, admitir_puntaje=puntaje_pn if indicativo else None,
+            )
+        else:
+            normalizado = normalizar_historial_credito(respuesta.raw_sanitizado)
+            if indicativo:
+                normalizado = obligaciones_hdc(respuesta, normalizado)
     except (TypeError, ValueError, ArithmeticError):
         if not indicativo and servicio == 'historial':
             raise
@@ -75,7 +79,7 @@ def consultar_proveedor_datacredito_prestador(solicitud, *, servicio):
             error_codigo='respuesta_funcional_indeterminada',
             error_tipo='RESPUESTA_INVALIDA',
         )
-    if normalizado is None:
+    if normalizado is None or (indicativo and normalizado.estado == ESTADO_EXITOSA_SIN_INFORMACION):
         return ResultadoProveedorDatacreditoPrestador(
             estado_snapshot=ConsultaDatacreditoSnapshot.Estado.SIN_INFORMACION,
             resultado_normalizado=ResultadoNormalizadoDatacreditoPrestador(
@@ -86,7 +90,10 @@ def consultar_proveedor_datacredito_prestador(solicitud, *, servicio):
             codigo_funcional=str(codigo_funcional)[:60],
         )
 
-    if normalizado.estado == ESTADO_EXITOSA_CON_INFORMACION and normalizado.disponible:
+    if indicativo and normalizado.estado == ESTADO_PARCIAL_INDICATIVO:
+        # Éxito de la captura del módulo, no de la evaluación. El perfil fuerza revisión.
+        estado = ConsultaDatacreditoSnapshot.Estado.EXITOSO
+    elif normalizado.estado == ESTADO_EXITOSA_CON_INFORMACION and normalizado.disponible:
         estado = ConsultaDatacreditoSnapshot.Estado.EXITOSO
     elif normalizado.estado in {
         ESTADO_EXITOSA_SIN_INFORMACION,

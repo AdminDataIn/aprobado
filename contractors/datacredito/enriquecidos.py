@@ -16,7 +16,7 @@ from integrations.datacredito.normalizadores import (
 from integrations.datacredito.readiness import evaluar_readiness_datacredito
 
 
-VERSION_INDICATIVA = 'pn-uat-indicativa-v1'
+VERSION_INDICATIVA = 'pn-uat-indicativa-v2'
 PERFIL_HDC = {
     'productId': '64', 'infoAccountType': '1',
     'originatorChannelName': 'CONEXRED-01', 'originatorChannelType': '42',
@@ -100,11 +100,12 @@ def puntaje_pn(respuesta, oficial):
         return None
     riesgo = datos.get('informacionRiesgo')
     if (not isinstance(riesgo, Mapping) or riesgo.get('conInformacion') is not True
-            or riesgo.get('msjExcepcion') or _sin_puntaje(riesgo)):
+            or _sin_puntaje(riesgo)):
         return None
     # No adoptar ingreso estimado ni cuota de MiDecisor. Los indicadores
     # auxiliares de mora no sustituyen las obligaciones de HDC+.
     try:
+        _validar_nodos(riesgo)
         _validar_flags(riesgo)
         proyeccion = _proyectar_campos({'informacionRiesgo': riesgo})
     except (ValueError, ArithmeticError, TypeError):

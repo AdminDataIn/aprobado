@@ -6,7 +6,9 @@ from unittest.mock import MagicMock, patch
 from django.test import TestCase, override_settings
 
 from contractors.datacredito.adapter import consultar_proveedor_datacredito_prestador
-from contractors.datacredito.enriquecidos import VERSION_INDICATIVA, aplica_perfil
+from contractors.datacredito.enriquecidos import VERSION_INDICATIVA, aplica_perfil, puntaje_pn
+from integrations.datacredito.dto import ResultadoMiDecisorRawSeguro
+from integrations.datacredito.normalizadores import normalizar_midecisor_pn
 from integrations.datacredito.settings import obtener_configuracion_datacredito
 from contractors.services.evaluacion_formal import _contexto_consulta, evaluar_solicitud_prestador
 from contractors.tests.test_pipeline_financiero_e2e import (
@@ -97,7 +99,92 @@ class ModulosPrestadoresTest(FixturePipelineFinanciero, TestCase):
     def test_solo_score_sin_obligaciones_no_infiere_cuota_de_midecisor(self):
         self.informe['productResult']['responseCode'] = '14'
         self.informe.pop('liabilities')
-        self.evaluar_modulos(carga=False)
+        auditoria = self.evaluar_modulos(carga=False)
+        self.assertIn('midecisor:puntaje_indicativo_parcial',
+                      auditoria.snapshot_midecisor.resultado_normalizado['alertas'])
+
+    def test_hdc09_y_hc14_tx05_conservan_puntaje_sin_capacidad(self):
+        self.informe['productResult']['responseCode'] = '09'
+        self.informe.pop('liabilities')
+        auditoria = self.evaluar_modulos(carga=False)
+        self.assertEqual(auditoria.snapshot_hdcplus.codigo_funcional, '09')
+        self.assertEqual(auditoria.snapshot_midecisor.codigo_funcional, 'HC14_TX05')
+
+    def sobre_pn(self):
+        return ResultadoMiDecisorRawSeguro(
+            status_code=200, raw_sanitizado=self.pn, response_code='14', codigo_funcional='HC14_TX05',
+            metadata_segura={'endpoint': 'midecisor', 'tipo_persona': 'persona_natural',
+                             'status_code': 200, 'titular_coincide': True},
+        )
+
+    def test_parcial_es_indicativo_no_informe_ni_oferta(self):
+        sobre = self.sobre_pn()
+        with self.assertRaisesRegex(ValueError, 'sobre_pn_requerido'):
+            normalizar_midecisor_pn(self.pn, admitir_puntaje=puntaje_pn)
+        self.assertEqual(normalizar_midecisor_pn(sobre).estado, 'ERROR_TECNICO')
+        r = normalizar_midecisor_pn(sobre, admitir_puntaje=puntaje_pn)
+        self.assertEqual(r.estado, 'PARCIAL_INDICATIVO')
+        self.assertEqual(r.metadata_segura['estado'], r.estado)
+        self.assertEqual(r.score_midecisor, 667)
+        self.assertTrue(r.requiere_revision_manual)
+        self.assertFalse(r.disponible)
+        for valor in (r.error_tipo, r.viable, r.monto_sugerido, r.ingreso_estimado, r.valor_cuota_total):
+            self.assertIsNone(valor)
+
+    def test_hc14_sin_puntaje_no_es_error_tecnico(self):
+        for datos in ({}, {'validacion': {'conInformacion': False}},
+                      {'validacion': {'conInformacion': True}, 'informacionRiesgo': {
+                          'score': '667', 'conInformacion': True, 'descripcionScore': 'Sin información'}}):
+            with self.subTest(modulos=list(datos)):
+                self.pn['content']['respuesta'] = datos
+                r = normalizar_midecisor_pn(self.sobre_pn(), admitir_puntaje=puntaje_pn)
+                self.assertEqual(r.estado, 'EXITOSA_SIN_INFORMACION')
+                self.assertIsNone(r.error_tipo)
+                self.assertIsNone(r.score_midecisor)
+                self.assertTrue(r.requiere_revision_manual)
+                self.assertEqual(self.consultar().estado_snapshot, 'SIN_INFORMACION')
+
+    def test_hc09_tx07_con_error_global_no_recupera_puntaje(self):
+        self.info['codigosRespuesta'] = [{'clave': 'HC', 'valor': '09'}, {'clave': 'TX', 'valor': '07'}]
+        self.info['msjExcepcion'] = 'error de ensayo'
+        self.datos.clear()
+        r = self.consultar()
+        self.assertEqual(r.estado_snapshot, 'ERROR_PERMANENTE')
+        self.assertEqual(r.error_tipo, 'RESPUESTA_INVALIDA')
+        self.assertIsNone(r.resultado_normalizado.score_externo)
+
+    def test_hc14_sin_validacion_con_puntaje_es_inconsistente(self):
+        self.datos.pop('validacion')
+        r = self.consultar()
+        self.assertEqual(r.estado_snapshot, 'ERROR_PERMANENTE')
+        self.assertIsNone(r.resultado_normalizado.score_externo)
+
+    def test_puntaje_con_error_en_riesgo_no_se_conserva(self):
+        self.datos['informacionRiesgo']['errorCode'] = 'ERROR_LOCAL'
+        r = self.consultar()
+        self.assertEqual(r.estado_snapshot, 'SIN_INFORMACION')
+        self.assertIsNone(r.resultado_normalizado.score_externo)
+
+    def test_apagado_y_prod_no_adoptan_parcial(self):
+        for ambiente, referencia in [('uat', ''), ('prod', str(self.solicitud.pk))]:
+            with self.subTest(ambiente=ambiente), self.settings(
+                DATACREDITO_ENVIRONMENT=ambiente, PRESTADORES_CENTRALES_ENRIQUECIDAS_UAT_ID=referencia,
+            ):
+                r = self.consultar()
+                self.assertEqual(r.estado_snapshot, 'ERROR_PERMANENTE')
+                self.assertEqual(r.error_codigo, 'respuesta_funcional_indeterminada')
+                self.assertIsNone(r.resultado_normalizado.score_externo)
+
+    def test_parcial_aisla_reserva_del_perfil_anterior(self):
+        def claves():
+            return _contexto_consulta(self.solicitud, servicios=tuple(self.http))['fingerprints']
+
+        actuales = claves()
+        with patch('contractors.services.datacredito_evaluacion.VERSION_INDICATIVA', 'pn-uat-indicativa-v1'):
+            anteriores = claves()
+        for servicio in self.http:
+            self.assertNotEqual(actuales[servicio], anteriores[servicio])
+            self.http[servicio].assert_not_called()
 
     def test_cuota_parcial(self):
         self.informe['liabilities'][1]['values'][0].pop('valueMonthlyPayment')
