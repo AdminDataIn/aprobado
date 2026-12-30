@@ -1,6 +1,7 @@
 import logging
 from functools import wraps
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -10,6 +11,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_POST
 
+from contractors.datacredito.enriquecidos import VERSION_INDICATIVA, referencia_uat_activa
 from contractors.forms import (
     AccionAprobacionInternaPrestadorForm,
     AccionRevisionPrestadorForm,
@@ -945,6 +947,12 @@ def _construir_detalle_auditoria(auditoria, puede_ver_score):
             'score': auditoria.score,
             'centrales': _construir_resumen_centrales_auditoria(auditoria),
         })
+        salida = auditoria.snapshot_salida or {}
+        if ('capacidad_provisional_00' in salida and settings.DATACREDITO_ENVIRONMENT == 'uat'
+                and referencia_uat_activa(auditoria.solicitud_id)
+                and (salida.get('centrales') or {}).get('fuente') == VERSION_INDICATIVA
+                and auditoria.resultado == PredecisionPrestadorAudit.Resultado.REQUIERE_REVISION_MANUAL):
+            detalle['proyeccion_00'] = {'mensual': salida['capacidad_provisional_00']}
     return detalle
 
 

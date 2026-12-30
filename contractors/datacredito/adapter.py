@@ -8,7 +8,8 @@ from contractors.datacredito.dto import (
     ResultadoProveedorDatacreditoPrestador,
 )
 from contractors.datacredito.enriquecidos import (
-    VERSION_INDICATIVA, alertas_carga_incompleta, aplica_perfil, obligaciones_hdc, perfil_valido, puntaje_pn,
+    VERSION_INDICATIVA, aplica_perfil, diagnosticar_carga_incompleta, obligaciones_hdc,
+    perfil_valido, puntaje_pn,
 )
 from integrations.datacredito.decisor_client import consultar_midecisor_persona_natural
 from integrations.datacredito.dto import (
@@ -59,6 +60,8 @@ def consultar_proveedor_datacredito_prestador(solicitud, *, servicio):
     else:
         raise ValueError('servicio_datacredito_no_soportado')
 
+    alertas = ()
+    cuotas = None
     try:
         if servicio == ConsultaDatacreditoSnapshot.Servicio.DECISOR:
             normalizado = normalizar_midecisor_pn(
@@ -68,6 +71,8 @@ def consultar_proveedor_datacredito_prestador(solicitud, *, servicio):
             normalizado = normalizar_historial_credito(respuesta.raw_sanitizado)
             if indicativo:
                 normalizado = obligaciones_hdc(respuesta, normalizado)
+                if normalizado is None and codigo_funcional in ('13', '14'):
+                    alertas, cuotas = diagnosticar_carga_incompleta(respuesta)
     except (TypeError, ValueError, ArithmeticError):
         if not indicativo and servicio == 'historial':
             raise
@@ -80,15 +85,12 @@ def consultar_proveedor_datacredito_prestador(solicitud, *, servicio):
             error_tipo='RESPUESTA_INVALIDA',
         )
     if normalizado is None or (indicativo and normalizado.estado == ESTADO_EXITOSA_SIN_INFORMACION):
-        alertas = ()
-        if (indicativo and servicio == ConsultaDatacreditoSnapshot.Servicio.HISTORIAL
-                and codigo_funcional in ('13', '14') and normalizado is None):
-            alertas = alertas_carga_incompleta(respuesta)
         return ResultadoProveedorDatacreditoPrestador(
             estado_snapshot=ConsultaDatacreditoSnapshot.Estado.SIN_INFORMACION,
             resultado_normalizado=ResultadoNormalizadoDatacreditoPrestador(
                 servicio_fuente=servicio, version_normalizador=VERSION_INDICATIVA,
                 fecha_consulta=timezone.now().isoformat(), alertas=alertas,
+                cuotas_proyeccion_00=cuotas,
             ),
             codigo_http=respuesta.status_code,
             codigo_funcional=str(codigo_funcional)[:60],

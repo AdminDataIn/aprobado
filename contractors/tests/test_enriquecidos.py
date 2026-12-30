@@ -3,6 +3,9 @@
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
+from django.template.defaultfilters import floatformat
 from django.test import TestCase, override_settings
 
 from contractors.datacredito.adapter import consultar_proveedor_datacredito_prestador
@@ -85,6 +88,107 @@ class ModulosPrestadoresTest(FixturePipelineFinanciero, TestCase):
             post.assert_called_once()
         self.assert_no_aprueba(auditoria)
         return auditoria
+
+    @staticmethod
+    def cuenta(estado, cuota):
+        return {
+            'status': {'account': {'businessAccountStatus': estado}},
+            'values': [] if cuota is None else [{'valueMonthlyPayment': cuota}],
+        }
+
+    def detalle(self):
+        return self.client.get(f'/gestion/prestadores/{self.solicitud.pk}/', HTTP_HOST=self.host)
+
+    def revisar_00(self, cuentas, esperado):
+        self.informe['liabilities'] = [self.cuenta(*fila) for fila in cuentas]
+        auditoria = self.evaluar_modulos(carga=False)
+        auditoria.refresh_from_db()
+        self.assertEqual(self.solicitud.revisiones_manuales.get().auditoria_predecision_id, auditoria.pk)
+        self.assertEqual(self.solicitud.auditorias_predecision.count(), 1)
+        self.assertIsNone(auditoria.cuota_mensual_hdc)
+        self.assertIsNone(auditoria.capacidad_disponible)
+        self.assertIsNone(auditoria.score)
+        self.assertTrue(any(a.startswith('hdc:estado_00:') for a in
+                            auditoria.snapshot_hdcplus.resultado_normalizado['alertas']))
+        salida = auditoria.snapshot_salida
+        self.assertEqual(salida['capacidad_provisional_00'], esperado)
+        self.assertNotIn('capacidad_provisional_00', salida['score_resultado'])
+        self.assertIsNone(salida.get('oferta'))
+        self.client.force_login(self.staff)
+        respuesta = self.detalle()
+        self.assertContains(respuesta, 'Capacidad provisional mensual')
+        self.assertContains(respuesta, 'Estado 00: sin reporte')
+        self.assertContains(respuesta, 'Capacidad confirmada')
+        self.assertEqual(respuesta.context['auditoria_detalle']['proyeccion_00']['mensual'], esperado)
+        texto = 'Indeterminada' if esperado is None else 'COP ' + floatformat(esperado, '2g')
+        self.assertContains(respuesta, f'<strong>{texto}</strong>', html=True)
+        for post in self.http.values():
+            post.assert_called_once()
+
+    def test_proyeccion_00_cerrada_sin_cuota_y_permisos(self):
+        self.revisar_00([('00', 500000), ('03', None)], '2500000.00')
+        for ambiente, perfil in [('uat', ''), ('uat', 'otra'), ('prod', str(self.solicitud.pk))]:
+            with self.settings(DATACREDITO_ENVIRONMENT=ambiente, PRESTADORES_CENTRALES_ENRIQUECIDAS_UAT_ID=perfil):
+                self.assertNotContains(self.detalle(), 'Capacidad provisional mensual')
+        lector = get_user_model().objects.create_user('lector-uat', is_staff=True)
+        lector.user_permissions.add(Permission.objects.get(codename='can_view_contractor_review_queue'))
+        self.client.force_login(lector)
+        respuesta = self.detalle()
+        self.assertNotContains(respuesta, 'Capacidad provisional mensual')
+        self.assertNotIn('proyeccion_00', respuesta.context['auditoria_detalle'])
+        self.client.force_login(self.usuario)
+        portal = self.client.get('/mi-credito/', HTTP_HOST=self.host)
+        self.assertNotContains(portal, 'Capacidad provisional mensual')
+        self.assertNotContains(portal, 'capacidad_provisional_00')
+        self.assertNotContains(portal, 'cuotas_proyeccion_00')
+
+    def test_proyeccion_00_con_vigente(self):
+        self.revisar_00([('01', 700000), ('00', 500000), ('03', None)], '1800000.00')
+
+    def test_proyeccion_00_dos_potenciales_hdc14(self):
+        self.informe['productResult']['responseCode'] = '14'
+        self.revisar_00([('00', 500000), ('00', 250000)], '2250000.00')
+
+    def test_proyeccion_00_cero_calculado(self):
+        self.revisar_00([('00', 3100000)], '0.00')
+
+    def test_proyeccion_00_sin_cuota(self):
+        self.revisar_00([('00', None)], None)
+
+    def test_proyeccion_00_vigente_incompleta(self):
+        self.revisar_00([('00', 500000), ('01', None)], None)
+
+    def test_proyeccion_00_estado_adicional_desconocido(self):
+        self.revisar_00([('00', 500000), ('04', 300000)], None)
+
+    def test_proyeccion_00_cuota_ambigua(self):
+        self.revisar_00([('00', '50,50')], None)
+
+    def test_proyeccion_00_descripcion_contradictoria_y_origen_invalido(self):
+        cuenta = self.cuenta('00', 500000)
+        self.informe['liabilities'] = [cuenta]
+        cuenta['status']['account']['businessAccountStatusDesc'] = 'PAGO TOTAL'
+        self.assertEqual(self.consultar('historial').resultado_normalizado.cuotas_proyeccion_00, {})
+        cuenta['status']['account'].pop('businessAccountStatusDesc')
+        self.informe.pop('identifyingAttributes')
+        resultado = self.consultar('historial')
+        self.assertEqual(resultado.estado_snapshot, 'ERROR_PERMANENTE')
+        self.assertIsNone(resultado.resultado_normalizado.cuotas_proyeccion_00)
+
+    def test_proyeccion_00_sin_ingreso_evaluable(self):
+        with patch('contractors.services.ingreso_evaluable.resolver_ingreso_evaluable', return_value=None):
+            self.revisar_00([('00', 500000)], None)
+
+    def test_proyeccion_00_perfil_apagado(self):
+        self.informe['liabilities'] = [self.cuenta('00', 500000)]
+        with self.settings(PRESTADORES_CENTRALES_ENRIQUECIDAS_UAT_ID=''):
+            auditoria = evaluar_solicitud_prestador(self.solicitud, solicitado_por=self.staff).auditoria
+            self.assertNotIn('cuotas_proyeccion_00', auditoria.snapshot_hdcplus.resultado_normalizado)
+            self.assertNotIn('capacidad_provisional_00', auditoria.snapshot_salida)
+            self.assertEqual(auditoria.resultado, 'NO_EVALUABLE')
+            self.assert_no_aprueba(auditoria)
+            self.client.force_login(self.staff)
+            self.assertNotContains(self.detalle(), 'Capacidad provisional mensual')
 
     def test_referencia_hc14_tx05_con_hdc13(self):
         auditoria = self.evaluar_modulos()
@@ -231,11 +335,12 @@ class ModulosPrestadoresTest(FixturePipelineFinanciero, TestCase):
             return _contexto_consulta(self.solicitud, servicios=tuple(self.http))['fingerprints']
 
         actuales = claves()
-        with patch('contractors.services.datacredito_evaluacion.VERSION_INDICATIVA', 'pn-uat-indicativa-v1'):
-            anteriores = claves()
-        for servicio in self.http:
-            self.assertNotEqual(actuales[servicio], anteriores[servicio])
-            self.http[servicio].assert_not_called()
+        for version in ('pn-uat-indicativa-v1', 'pn-uat-indicativa-v2'):
+            with patch('contractors.services.datacredito_evaluacion.VERSION_INDICATIVA', version):
+                anteriores = claves()
+            for servicio in self.http:
+                self.assertNotEqual(actuales[servicio], anteriores[servicio])
+                self.http[servicio].assert_not_called()
 
     def test_cuota_parcial(self):
         self.informe['liabilities'][1]['values'][0].pop('valueMonthlyPayment')

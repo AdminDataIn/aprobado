@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import replace
+from decimal import Decimal
 
 from django.conf import settings
 
@@ -16,17 +17,20 @@ from integrations.datacredito.normalizadores import (
 from integrations.datacredito.readiness import evaluar_readiness_datacredito
 
 
-VERSION_INDICATIVA = 'pn-uat-indicativa-v2'
+VERSION_INDICATIVA = 'pn-uat-indicativa-v3'
 PERFIL_HDC = {
     'productId': '64', 'infoAccountType': '1',
     'originatorChannelName': 'CONEXRED-01', 'originatorChannelType': '42',
 }
 
 
-def aplica_perfil(solicitud, config):
+def referencia_uat_activa(solicitud_id):
     referencia = getattr(settings, 'PRESTADORES_CENTRALES_ENRIQUECIDAS_UAT_ID', '')
-    return bool(referencia and config.environment == 'uat' and getattr(solicitud, 'pk', None)
-                and str(referencia) == str(solicitud.pk))
+    return bool(referencia and solicitud_id and str(referencia) == str(solicitud_id))
+
+
+def aplica_perfil(solicitud, config):
+    return config.environment == 'uat' and referencia_uat_activa(getattr(solicitud, 'pk', None))
 
 
 def perfil_valido(config):
@@ -159,50 +163,73 @@ def obligaciones_hdc(respuesta, oficial):
                    requiere_revision_manual=True, error_tipo=None)
 
 
-def alertas_carga_incompleta(respuesta):
-    """Solo tras validar el origen. Agrupa motivos sin conservar filas, textos ni importes."""
+def diagnosticar_carga_incompleta(respuesta):
+    """Tras cotejar el origen, separar las cuotas para revisión sin certificar la carga."""
     cuentas = _path(respuesta.raw_sanitizado, 'ReportHDCplus', 'liabilities')
     if cuentas is None:
-        return ('hdc:obligaciones_ausentes',)
+        return ('hdc:obligaciones_ausentes',), None
     if not isinstance(cuentas, list):
-        return ('hdc:obligaciones_invalidas',)
+        return ('hdc:obligaciones_invalidas',), None
     if not cuentas:
-        return ('hdc:obligaciones_vacias',)
+        return ('hdc:obligaciones_vacias',), None
     motivos = set()
+    vigentes = potenciales = Decimal('0')
+    completa = True
+    hay_00 = False
     for item in cuentas:
         if not isinstance(item, Mapping):
             motivos.add('hdc:obligacion_invalida')
+            completa = False
             continue
         estado = _path(item, 'status', 'account')
-        codigo, cerrada, vigente = clasificar_estado_cuenta_hdc(
-            _path(estado, 'businessAccountStatus'),
-            _normalizar_texto_hdc(_path(estado, 'businessAccountStatusDesc')),
-        )
+        original = _path(estado, 'businessAccountStatus')
+        texto = _normalizar_texto_hdc(_path(estado, 'businessAccountStatusDesc'))
+        codigo, cerrada, vigente = clasificar_estado_cuenta_hdc(original, texto)
+        sin_reporte = codigo == '00' and original != ''
+        hay_00 |= sin_reporte
         if cerrada or vigente:
             grupo = 'cerrada' if cerrada else 'vigente'
         else:
             # Tabla 41: estos estados no determinan por sí solos el cierre.
             etiqueta = codigo if codigo in {'00', '04', '07', '10'} else ('otro' if codigo else 'ausente')
             grupo = f'estado_{etiqueta}'
-        cuota = _calidad_cuota(item.get('values'))
+        cuota, importe = _leer_cuota(item.get('values'))
         if cuota != 'presente' or not (cerrada or vigente):
             motivos.add(f'hdc:{grupo}:cuota_{cuota}')
-        if cuota == 'presente' and not _obligacion_coherente(item):
-            motivos.add('hdc:obligacion_incoherente')
-    return tuple(sorted(motivos))
+        if not _obligacion_coherente(item):
+            completa = False
+            if cuota == 'presente':
+                motivos.add('hdc:obligacion_incoherente')
+        if cerrada:
+            continue
+        if cuota != 'presente':
+            completa = False
+            continue
+        if vigente:
+            vigentes += importe
+        elif (sin_reporte and texto not in HDC_DESCRIPCIONES_VIGENTES
+              and texto != 'PAGO TOTAL' and not texto.startswith('CANCELADA')):
+            potenciales += importe
+        else:
+            completa = False
+    # None: no aplica. Vacío: hay 00 pero falta algún dato; no conservar sumas parciales.
+    cuotas = {} if hay_00 else None
+    if completa and hay_00:
+        cuotas = {'vigentes': str(vigentes), 'potenciales': str(potenciales)}
+    return tuple(sorted(motivos)), cuotas
 
 
-def _calidad_cuota(valores):
+def _leer_cuota(valores):
     if valores is None or valores == []:
-        return 'ausente'
+        return 'ausente', None
     if not isinstance(valores, list) or not all(isinstance(v, Mapping) for v in valores):
-        return 'invalida'
+        return 'invalida', None
     if any(v.get('valueMonthlyPayment') in (None, '') for v in valores):
-        return 'ausente'
-    if (any(',' in str(v['valueMonthlyPayment']) for v in valores)
-            or _sumar_importes_hdc(valores, 'valueMonthlyPayment') is None):
-        return 'invalida'
-    return 'presente'
+        return 'ausente', None
+    if any(',' in str(v['valueMonthlyPayment']) for v in valores):
+        return 'invalida', None
+    importe = _sumar_importes_hdc(valores, 'valueMonthlyPayment')
+    return ('presente', importe) if importe is not None else ('invalida', None)
 
 
 def _obligacion_coherente(item):

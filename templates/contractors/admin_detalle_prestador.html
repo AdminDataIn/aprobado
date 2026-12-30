@@ -164,6 +164,22 @@
       {% if puede_ver_score and auditoria_detalle.centrales %}
         <h3>Centrales de riesgo</h3>
         <p>Estado consolidado: <strong>{{ auditoria_detalle.centrales.estado_global }}</strong></p>
+        {% if auditoria_detalle.proyeccion_00 %}
+          <div class="grid-2 datos-grid">
+            <div class="dato">
+              <span>Capacidad provisional mensual · UAT</span>
+              {% with mensual=auditoria_detalle.proyeccion_00.mensual %}
+                <strong>{% if mensual is not None %}COP {{ mensual|floatformat:"2g" }}{% else %}Indeterminada{% endif %}</strong>
+              {% endwith %}
+              <small>Estado 00: sin reporte. La cuota informada se considera exposición potencial, no deuda confirmada.</small>
+            </div>
+            <div class="dato">
+              <span>Capacidad confirmada</span>
+              <strong>Indeterminada</strong>
+              <small>Revisión manual obligatoria. La proyección no habilita una oferta ni una aprobación.</small>
+            </div>
+          </div>
+        {% endif %}
         <div class="grid-2 datos-grid">
           <div class="dato">
             <span>MiDecisor</span>

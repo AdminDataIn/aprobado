@@ -8,6 +8,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from contractors.datacredito.enriquecidos import VERSION_INDICATIVA
 from contractors.models import ContractorApplication, PredecisionPrestadorAudit, TimelinePrestador
 from contractors.score.politica import PoliticaScoreNoDisponible, obtener_politica_score_activa
 from contractors.services.datacredito_evaluacion import (
@@ -21,7 +22,9 @@ from contractors.services.datacredito_evaluacion import (
     obtener_evaluacion_datacredito_prestador,
 )
 from contractors.services.autorizacion_datacredito import obtener_autorizacion_datacredito_vigente
+from contractors.services.capacidad_contractual import simular_credito_prestador_informativo
 from contractors.services.centrales_riesgo import obtener_evaluacion_centrales_prestador
+from contractors.services.endeudamiento import calcular_carga_financiera_prestador
 from contractors.services.evaluacion_timeline import registrar_evento_timeline_prestador
 from contractors.services.evaluacion_versionado import (
     construir_clave_idempotencia,
@@ -379,6 +382,25 @@ def _contexto_historico_compatible(auditoria, fuentes, contexto):
     return True
 
 
+def _capacidad_provisional_00(solicitud, politica, ingreso, cuotas):
+    """Solo para revisión. Nunca completar variables de score ni calcular una oferta."""
+    if (not ingreso or not cuotas or not solicitud.monto_solicitado
+            or not solicitud.plazo_meses or not politica.cuota_ingreso_maxima):
+        return None
+    try:
+        simulacion = simular_credito_prestador_informativo(
+            monto=solicitud.monto_solicitado, plazo_meses=solicitud.plazo_meses,
+            configuracion=politica.configuracion_financiera,
+        )
+        carga = calcular_carga_financiera_prestador(
+            ingreso_contractual=ingreso.monto, cuota_existente=cuotas['vigentes'],
+            otros_compromisos=cuotas['potenciales'], cuota_nueva=simulacion.cuota_mensual,
+        )
+        return format(carga.capacidad_disponible(politica.cuota_ingreso_maxima), 'f')
+    except (ValidationError, ValueError, ArithmeticError, KeyError, TypeError):
+        return None
+
+
 @transaction.atomic
 def _finalizar_evaluacion(
     *, auditoria, predecision, datacredito=None, centrales=None, usuario, politica=None
@@ -483,8 +505,9 @@ def _finalizar_evaluacion(
             'datacredito': _snapshot_datacredito_allowlist(datacredito),
         }
         auditoria_bloqueada.error_codigo = getattr(datacredito, 'error_codigo', '') or ''
+    from contractors.services.ingreso_evaluable import resolver_ingreso_evaluable
+    ingreso = None
     if politica is not None and politica.politica_ingreso_evaluable:
-        from contractors.services.ingreso_evaluable import resolver_ingreso_evaluable
         ingreso = resolver_ingreso_evaluable(
             solicitud, politica, decisor=centrales.decisor if centrales else datacredito,
         )
@@ -501,6 +524,7 @@ def _finalizar_evaluacion(
     # Bind this evaluation to its own consent, without changing source snapshots.
     autorizacion = obtener_autorizacion_datacredito_vigente(solicitud)
     usos = {}
+    hdc = None
     resultados = (centrales.decisor, centrales.historial) if centrales else (datacredito,)
     for resultado in resultados:
         if not resultado or resultado.estado not in {
@@ -515,7 +539,22 @@ def _finalizar_evaluacion(
         evidencia = evidencia_uso_snapshot(snapshot, solicitud=solicitud, autorizacion=autorizacion)
         if evidencia:
             usos[snapshot.servicio] = evidencia
+            if snapshot.servicio == ConsultaDatacreditoSnapshot.Servicio.HISTORIAL:
+                hdc = snapshot
     auditoria_bloqueada.snapshot_salida['usos_snapshots'] = usos
+    # Solo el par vigente y cotejado puede alimentar el escenario de esta revisión.
+    if (centrales and centrales.fuente == VERSION_INDICATIVA and score
+            and predecision.resultado == PredecisionPrestadorAudit.Resultado.REQUIERE_REVISION_MANUAL
+            and auditoria_bloqueada.score is None and auditoria_bloqueada.capacidad_disponible is None
+            and 'decisor' in usos and hdc and hdc.ambiente == 'uat'
+            and hdc.estado == ConsultaDatacreditoSnapshot.Estado.SIN_INFORMACION
+            and hdc.resultado_normalizado.get('version_normalizador') == VERSION_INDICATIVA
+            and 'cuotas_proyeccion_00' in hdc.resultado_normalizado):
+        if not politica.politica_ingreso_evaluable:
+            ingreso = resolver_ingreso_evaluable(solicitud, politica)
+        auditoria_bloqueada.snapshot_salida['capacidad_provisional_00'] = _capacidad_provisional_00(
+            solicitud, politica, ingreso, hdc.resultado_normalizado['cuotas_proyeccion_00'],
+        )
     auditoria_bloqueada.error_etapa = (
         'datacredito' if auditoria_bloqueada.error_codigo else ''
     )

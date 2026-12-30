@@ -31,9 +31,12 @@ class ResultadoNormalizadoDatacreditoPrestador:
     version_normalizador: str = ''
     ingreso_estimado_midecisor: str | None = None
     ingreso_estimado_modulo_valido: bool | None = None
+    cuotas_proyeccion_00: dict[str, str] | None = None
 
     def como_dict(self):
         resultado = asdict(self)
+        if self.cuotas_proyeccion_00 is None:
+            resultado.pop('cuotas_proyeccion_00')
         resultado['alertas'] = list(self.alertas)
         return resultado
 
