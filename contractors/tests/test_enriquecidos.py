@@ -96,6 +96,57 @@ class ModulosPrestadoresTest(FixturePipelineFinanciero, TestCase):
         self.informe['productResult']['responseCode'] = '14'
         self.assertEqual(self.evaluar_modulos().snapshot_hdcplus.codigo_funcional, '14')
 
+    def test_hdc13_estado_indeterminado_y_cuota_ausente_misma_cuenta(self):
+        item = self.informe['liabilities'][0]
+        item['status']['account'] = {'businessAccountStatus': '04'}
+        item['values'][0].pop('valueMonthlyPayment')
+        datos = self.evaluar_modulos(carga=False).snapshot_hdcplus.resultado_normalizado
+        self.assertEqual(datos['alertas'], ['hdc:estado_04:cuota_ausente'])
+
+    def test_hdc13_mismos_contadores_pero_cuota_ausente_en_cuenta_cerrada(self):
+        primera, segunda = self.informe['liabilities']
+        primera['status']['account'] = {'businessAccountStatus': '04'}
+        segunda['status']['account'] = {'businessAccountStatus': '03'}
+        segunda['values'] = []
+        datos = self.evaluar_modulos(carga=False).snapshot_hdcplus.resultado_normalizado
+        self.assertCountEqual(datos['alertas'], [
+            'hdc:estado_04:cuota_presente', 'hdc:cerrada:cuota_ausente',
+        ])
+
+    def test_tabla_41_no_infiere_cierre_ni_expone_texto_libre(self):
+        item = self.informe['liabilities'][0]
+        for codigo, motivo in [(0, '00'), ('04', '04'), ('07', '07'), ('10', '10'),
+                               ('privado', 'otro'), (None, 'ausente')]:
+            with self.subTest(codigo=codigo):
+                item['status']['account'] = {
+                    'businessAccountStatus': codigo, 'businessAccountStatusDesc': 'dato privado',
+                }
+                dato = self.consultar('historial').resultado_normalizado
+                self.assertEqual(dato.alertas, (f'hdc:estado_{motivo}:cuota_presente',))
+                self.assertIsNone(dato.cuota_mensual_total)
+
+    def test_hdc14_cuota_vigente_invalida_y_cero_explicito(self):
+        self.informe['productResult']['responseCode'] = '14'
+        valor = self.informe['liabilities'][0]['values'][0]
+        for cuota, motivo in [(None, 'ausente'), ('NaN', 'invalida'), ('1,50', 'invalida')]:
+            with self.subTest(cuota=cuota):
+                valor['valueMonthlyPayment'] = cuota
+                dato = self.consultar('historial').resultado_normalizado
+                self.assertEqual(dato.alertas, (f'hdc:vigente:cuota_{motivo}',))
+                self.assertIsNone(dato.cuota_mensual_total)
+        valor['valueMonthlyPayment'] = '0'
+        self.assertEqual(self.consultar('historial').resultado_normalizado.cuota_mensual_total, '0')
+
+    def test_diagnostico_solo_para_perfil_y_origen_validos(self):
+        self.informe['liabilities'][0]['values'] = []
+        with override_settings(PRESTADORES_CENTRALES_ENRIQUECIDAS_UAT_ID=''):
+            self.assertNotIn('hdc:vigente:cuota_ausente',
+                             self.consultar('historial').resultado_normalizado.alertas)
+        self.informe.pop('identifyingAttributes')
+        resultado = self.consultar('historial')
+        self.assertEqual(resultado.estado_snapshot, 'ERROR_PERMANENTE')
+        self.assertFalse(resultado.resultado_normalizado.alertas)
+
     def test_solo_score_sin_obligaciones_no_infiere_cuota_de_midecisor(self):
         self.informe['productResult']['responseCode'] = '14'
         self.informe.pop('liabilities')

@@ -725,6 +725,17 @@ def extraer_resumen_hdcplus(datos):
     }
 
 
+def clasificar_estado_cuenta_hdc(codigo_raw, estado_norm):
+    codigo = str(codigo_raw).zfill(2) if codigo_raw is not None else ''
+    cerrada = codigo in HDC_CUENTAS_CERRADAS or (
+        not codigo and (estado_norm == 'PAGO TOTAL' or estado_norm.startswith('CANCELADA'))
+    )
+    vigente = codigo in HDC_CUENTAS_VIGENTES or (
+        not codigo and estado_norm in HDC_DESCRIPCIONES_VIGENTES
+    )
+    return codigo, cerrada, vigente
+
+
 def _resumir_liabilities_hdc(liabilities, *, estructura_completa=True):
     total = len(liabilities)
     al_dia = 0
@@ -759,13 +770,8 @@ def _resumir_liabilities_hdc(liabilities, *, estructura_completa=True):
         evento = _valor_limpio(_path(status_payment or {}, 'businessBureauEventDesc'))
         estado_norm = _normalizar_texto_hdc(estado)
         evento_norm = _normalizar_texto_hdc(evento)
-        codigo_raw = _path(status_account or {}, 'businessAccountStatus')
-        codigo_estado = str(codigo_raw).zfill(2) if codigo_raw is not None else ''
-        es_cerrada = codigo_estado in HDC_CUENTAS_CERRADAS or (
-            not codigo_estado and (estado_norm == 'PAGO TOTAL' or estado_norm.startswith('CANCELADA'))
-        )
-        es_vigente = codigo_estado in HDC_CUENTAS_VIGENTES or (
-            not codigo_estado and estado_norm in HDC_DESCRIPCIONES_VIGENTES
+        _, es_cerrada, es_vigente = clasificar_estado_cuenta_hdc(
+            _path(status_account or {}, 'businessAccountStatus'), estado_norm,
         )
         if es_cerrada:
             cerradas += 1

@@ -11,7 +11,7 @@ from integrations.datacredito.modulos_pn import _estado, _proyectar_campos, _val
 from integrations.datacredito.normalizadores import (
     HDC_CUENTAS_CERRADAS, HDC_CUENTAS_VIGENTES, HDC_DESCRIPCIONES_VIGENTES,
     _codigos_midecisor, _extraer_campos_midecisor_pn, _midecisor_contiene_informacion,
-    _normalizar_texto_hdc, _path,
+    _normalizar_texto_hdc, _path, _sumar_importes_hdc, clasificar_estado_cuenta_hdc,
 )
 from integrations.datacredito.readiness import evaluar_readiness_datacredito
 
@@ -159,10 +159,56 @@ def obligaciones_hdc(respuesta, oficial):
                    requiere_revision_manual=True, error_tipo=None)
 
 
+def alertas_carga_incompleta(respuesta):
+    """Solo tras validar el origen. Agrupa motivos sin conservar filas, textos ni importes."""
+    cuentas = _path(respuesta.raw_sanitizado, 'ReportHDCplus', 'liabilities')
+    if cuentas is None:
+        return ('hdc:obligaciones_ausentes',)
+    if not isinstance(cuentas, list):
+        return ('hdc:obligaciones_invalidas',)
+    if not cuentas:
+        return ('hdc:obligaciones_vacias',)
+    motivos = set()
+    for item in cuentas:
+        if not isinstance(item, Mapping):
+            motivos.add('hdc:obligacion_invalida')
+            continue
+        estado = _path(item, 'status', 'account')
+        codigo, cerrada, vigente = clasificar_estado_cuenta_hdc(
+            _path(estado, 'businessAccountStatus'),
+            _normalizar_texto_hdc(_path(estado, 'businessAccountStatusDesc')),
+        )
+        if cerrada or vigente:
+            grupo = 'cerrada' if cerrada else 'vigente'
+        else:
+            # Tabla 41: estos estados no determinan por sí solos el cierre.
+            etiqueta = codigo if codigo in {'00', '04', '07', '10'} else ('otro' if codigo else 'ausente')
+            grupo = f'estado_{etiqueta}'
+        cuota = _calidad_cuota(item.get('values'))
+        if cuota != 'presente' or not (cerrada or vigente):
+            motivos.add(f'hdc:{grupo}:cuota_{cuota}')
+        if cuota == 'presente' and not _obligacion_coherente(item):
+            motivos.add('hdc:obligacion_incoherente')
+    return tuple(sorted(motivos))
+
+
+def _calidad_cuota(valores):
+    if valores is None or valores == []:
+        return 'ausente'
+    if not isinstance(valores, list) or not all(isinstance(v, Mapping) for v in valores):
+        return 'invalida'
+    if any(v.get('valueMonthlyPayment') in (None, '') for v in valores):
+        return 'ausente'
+    if (any(',' in str(v['valueMonthlyPayment']) for v in valores)
+            or _sumar_importes_hdc(valores, 'valueMonthlyPayment') is None):
+        return 'invalida'
+    return 'presente'
+
+
 def _obligacion_coherente(item):
     estado = _path(item, 'status', 'account') or {}
-    codigo = str(estado.get('businessAccountStatus') or '').zfill(2)
-    texto = _normalizar_texto_hdc(estado.get('businessAccountStatusDesc'))
+    codigo = str(_path(estado, 'businessAccountStatus') or '').zfill(2)
+    texto = _normalizar_texto_hdc(_path(estado, 'businessAccountStatusDesc'))
     if ((codigo in HDC_CUENTAS_CERRADAS and texto in HDC_DESCRIPCIONES_VIGENTES)
             or (codigo in HDC_CUENTAS_VIGENTES and
                 (texto == 'PAGO TOTAL' or texto.startswith('CANCELADA')))):
